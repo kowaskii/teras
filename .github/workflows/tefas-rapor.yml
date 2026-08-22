@@ -1,0 +1,50 @@
+name: TEFAS Günlük Fon Raporu
+
+on:
+  schedule:
+    # Her gün 08:00 UTC = 11:00 TR. TEFAS önceki iş gününün verisini
+    # yayınlar; bu saatte veri kesin hazır olur.
+    # (GitHub cron'u yoğunlukta 10-30 dk gecikebilir, sorun değil.)
+    - cron: '0 8 * * *'
+  workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
+
+# fon_gecmis.json'ı repoya geri yazabilmek için
+permissions:
+  contents: write
+
+# Elle tetikleme ile cron çakışırsa üst üste binmesin
+concurrency:
+  group: tefas-rapor
+  cancel-in-progress: false
+
+jobs:
+  rapor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu çek
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Bağımlılıklar
+        run: pip install -r requirements.txt
+
+      - name: Raporu çalıştır ve mail at
+        env:
+          SMTP_KULLANICI: ${{ secrets.SMTP_KULLANICI }}
+          SMTP_SIFRE: ${{ secrets.SMTP_SIFRE }}
+          MAIL_ALICI: ${{ secrets.MAIL_ALICI }}
+        run: python main.py --mail
+
+      - name: Fon geçmişini kaydet
+        # Mail adımı hata verse bile o günün büyüklükleri kaybolmasın
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add fon_gecmis.json
+          git diff --staged --quiet || git commit -m "Fon geçmişi: $(date -u +%Y-%m-%d)"
+          git push
