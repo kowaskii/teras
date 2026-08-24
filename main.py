@@ -34,7 +34,7 @@ import requests
 
 # ============================ AYARLAR ============================
 # Kuveyt Türk Portföy Yönetimi fonları:
-FONLAR = ["KPC", "KSR", "KU3", "KIK"]
+FONLAR = ["KPC", "KU3", "KTJ", "KNJ", "KIK", "KSR"]
 
 # Geçmiş büyüklüklerin saklandığı dosya (script ile aynı klasörde)
 GECMIS_DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -123,14 +123,22 @@ def gecmis_kaydet(gecmis):
         print(f"{KIRMIZI}[UYARI] Geçmiş kaydedilemedi: {e}{RESET}")
 
 
-def onceki_buyukluk(gecmis, kod, tarih):
-    """Verilen tarihten ÖNCEKİ en yakın kaydı döndürür -> (tarih, buyukluk)"""
+def _kayit_oku(v):
+    """Kayıt biçimi: {"aum":..,"fiyat":..}. Eski dosyalarda düz sayı (=aum)."""
+    if isinstance(v, dict):
+        return _sayi(v.get("aum")), _sayi(v.get("fiyat"))
+    return _sayi(v), None
+
+
+def onceki_kayit(gecmis, kod, tarih):
+    """Verilen tarihten ÖNCEKİ en yakın kaydı döndürür -> (tarih, aum, fiyat)"""
     kayitlar = gecmis.get(kod.upper(), {})
     onceki = [t for t in kayitlar if t < tarih]
     if not onceki:
-        return None, None
+        return None, None, None
     t = max(onceki)
-    return t, _sayi(kayitlar[t])
+    aum, fiyat = _kayit_oku(kayitlar[t])
+    return t, aum, fiyat
 
 
 # --------------------------- biçimleme ---------------------------
@@ -197,18 +205,23 @@ def rapor_hazirla():
 
     onceki_tarihler = set()
     for s in dolu:
-        ot, ob = onceki_buyukluk(gecmis, s["kod"], tarih or "9999-99-99")
-        s["onceki"] = ob
+        ot, o_aum, o_fiyat = onceki_kayit(gecmis, s["kod"], tarih or "9999-99-99")
+        s["onceki"] = o_aum
         s["onceki_tarih"] = ot
         if ot:
             onceki_tarihler.add(ot)
-        if ob:
-            s["fark"] = s["buyukluk"] - ob
-            s["fark_pct"] = (s["buyukluk"] / ob - 1) * 100
+        if o_aum:
+            s["fark"] = s["buyukluk"] - o_aum
+            s["fark_pct"] = (s["buyukluk"] / o_aum - 1) * 100
+        # fiyat farkı da AYNI kıyas tarihine göre; satır içi tutarlı olsun
+        if o_fiyat and s.get("fiyat"):
+            s["fiyat_fark"] = s["fiyat"] - o_fiyat
+            s["fiyat_fark_pct"] = (s["fiyat"] / o_fiyat - 1) * 100
 
     if tarih and dolu:
         for s in dolu:
-            gecmis.setdefault(s["kod"].upper(), {})[tarih] = s["buyukluk"]
+            gecmis.setdefault(s["kod"].upper(), {})[tarih] = {
+                "aum": s["buyukluk"], "fiyat": s.get("fiyat")}
         gecmis_kaydet(gecmis)
 
     kiyas = min(onceki_tarihler) if onceki_tarihler else None
@@ -218,7 +231,7 @@ def rapor_hazirla():
 # ---------------------------- terminal ----------------------------
 
 def terminal_yaz(tarih, satirlar, kiyas):
-    W = (5, 30, 10, 9, 17, 17, 17, 9)
+    W = (5, 34, 18, 17, 10, 9)   # Kod, Fon Adı, AUM, AUM Δ, Fiyat, Fiyat Δ
     cizgi = "  " + "-" * (sum(W) + len(W) - 1)
 
     baslik = "  TEFAS Günlük Fon Raporu"
@@ -226,9 +239,8 @@ def terminal_yaz(tarih, satirlar, kiyas):
         baslik += f"   (Veri tarihi: {tarih})"
     print(baslik)
     print(cizgi)
-    print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'Fiyat':>{W[2]}} "
-          f"{'Günlük':>{W[3]}} {'Önceki Büyüklük':>{W[4]}} {'Bugünkü Büyüklük':>{W[5]}} "
-          f"{'Değişim':>{W[6]}} {'Değ. %':>{W[7]}}")
+    print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'AUM':>{W[2]}} "
+          f"{'AUM Δ':>{W[3]}} {'Fiyat':>{W[4]}} {'Fiyat Δ':>{W[5]}}")
     print(cizgi)
 
     for s in satirlar:
@@ -236,21 +248,19 @@ def terminal_yaz(tarih, satirlar, kiyas):
         ad_kisa = (ad[:W[1] - 2] + "..") if len(ad) > W[1] else ad
         fiyat = s.get("fiyat")
         fiyat_s = f"{fiyat:.4f}" if isinstance(fiyat, (int, float)) else "—"
-        getiri = s.get("getiri")
-        fark = s.get("fark")
-        print(f"  {s['kod']:<{W[0]}} {ad_kisa:<{W[1]}} {fiyat_s:>{W[2]}} "
-              f"{_hucre(_fmt_pct(getiri), getiri, W[3])} "
-              f"{_fmt_tl(s.get('onceki')):>{W[4]}} "
-              f"{_fmt_tl(s.get('buyukluk')):>{W[5]}} "
-              f"{_hucre(_fmt_tl(fark, isaretli=True) if fark is not None else '—', fark, W[6])} "
-              f"{_hucre(_fmt_pct(s.get('fark_pct')), s.get('fark_pct'), W[7])}")
+        fark, fpct = s.get("fark"), s.get("fiyat_fark_pct")
+        print(f"  {s['kod']:<{W[0]}} {ad_kisa:<{W[1]}} "
+              f"{_fmt_tl(s.get('buyukluk')):>{W[2]}} "
+              f"{_hucre(_fmt_tl(fark, isaretli=True) if fark is not None else '—', fark, W[3])} "
+              f"{fiyat_s:>{W[4]}} "
+              f"{_hucre(_fmt_pct(fpct), fpct, W[5])}")
 
     print(cizgi)
     if kiyas:
-        print(f"  {SOLUK}Değişim, {kiyas} tarihli kayda göre hesaplanmıştır.{RESET}")
+        print(f"  {SOLUK}Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır.{RESET}")
     else:
-        print(f"  {SOLUK}Değişim için geçmiş kayıt yok. Bugünkü büyüklükler "
-              f"kaydedildi; sonraki çalışmada fark görünecek.{RESET}")
+        print(f"  {SOLUK}Δ için geçmiş kayıt yok. Bugünkü değerler kaydedildi; "
+              f"sonraki çalışmada fark görünecek.{RESET}")
     print(f"  {SOLUK}Kaynak: tefas.gov.tr · Yatırım tavsiyesi değildir.{RESET}")
 
 
@@ -266,8 +276,7 @@ def html_olustur(tarih, satirlar, kiyas):
     sag = td + "text-align:right;white-space:nowrap;"
     num = sag + "font-variant-numeric:tabular-nums;"
 
-    sut = ["Kod", "Fon Adı", "Fiyat", "Günlük", "Önceki Büyüklük",
-           "Bugünkü Büyüklük", "Değişim", "Değ. %"]
+    sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Fiyat", "Fiyat Δ"]
     bas = "".join(
         f'<th style="{th}{"text-align:left;" if i < 2 else ""}">{s}</th>'
         for i, s in enumerate(sut))
@@ -276,26 +285,29 @@ def html_olustur(tarih, satirlar, kiyas):
     for s in satirlar:
         fiyat = s.get("fiyat")
         fiyat_s = f"{fiyat:.4f}" if isinstance(fiyat, (int, float)) else "—"
-        getiri, fark, fark_pct = s.get("getiri"), s.get("fark"), s.get("fark_pct")
+        fark, fark_pct = s.get("fark"), s.get("fark_pct")
+        fiyat_fark_pct = s.get("fiyat_fark_pct")
+        # AUM Δ hücresinde tutar büyük, yüzde altında küçük
+        aum_delta = (f'{_fmt_tl(fark, isaretli=True)}'
+                     f'<div style="font-size:11px;font-weight:400;opacity:.75;">'
+                     f'{_fmt_pct(fark_pct)}</div>') if fark is not None else "—"
         satir_html.append(
             f'<tr>'
             f'<td style="{td}font-weight:600;">{s["kod"]}</td>'
             f'<td style="{td}color:#424a53;">{s["ad"]}</td>'
-            f'<td style="{num}">{fiyat_s}</td>'
-            f'<td style="{num}color:{_html_renk(getiri)};font-weight:600;">'
-            f'{_fmt_pct(getiri)}</td>'
-            f'<td style="{num}color:#656c76;">{_fmt_tl(s.get("onceki"))}</td>'
             f'<td style="{num}font-weight:600;">{_fmt_tl(s.get("buyukluk"))}</td>'
             f'<td style="{num}color:{_html_renk(fark)};font-weight:600;">'
-            f'{_fmt_tl(fark, isaretli=True) if fark is not None else "—"}</td>'
-            f'<td style="{num}color:{_html_renk(fark_pct)};font-weight:600;">'
-            f'{_fmt_pct(fark_pct)}</td>'
+            f'{aum_delta}</td>'
+            f'<td style="{num}">{fiyat_s}</td>'
+            f'<td style="{num}color:{_html_renk(fiyat_fark_pct)};font-weight:600;">'
+            f'{_fmt_pct(fiyat_fark_pct)}</td>'
             f'</tr>')
 
     if kiyas:
-        not_ = f"Değişim, {kiyas} tarihli kayda göre hesaplanmıştır."
+        not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır "
+                f"(AUM ve fiyat aynı tarihle kıyaslanır).")
     else:
-        not_ = ("Değişim için geçmiş kayıt yok. Büyüklükler kaydedildi; "
+        not_ = ("Δ için geçmiş kayıt yok. Değerler kaydedildi; "
                 "sonraki raporda fark görünecek.")
 
     return f"""<div style="background:#f6f8fa;padding:24px;">
@@ -327,14 +339,13 @@ def duz_metin(tarih, satirlar, kiyas):
         fark = s.get("fark")
         sat.append(
             f"{s['kod']}  {s['ad']}\n"
-            f"   Fiyat: {fiyat_s}   Günlük: {_fmt_pct(s.get('getiri'))}\n"
-            f"   Büyüklük: {_fmt_tl(s.get('buyukluk'))} "
-            f"(önceki {_fmt_tl(s.get('onceki'))})\n"
-            f"   Değişim: {_fmt_tl(fark, isaretli=True) if fark is not None else '—'}"
-            f"  ({_fmt_pct(s.get('fark_pct'))})")
+            f"   AUM: {_fmt_tl(s.get('buyukluk'))}   "
+            f"AUM Δ: {_fmt_tl(fark, isaretli=True) if fark is not None else '—'}"
+            f" ({_fmt_pct(s.get('fark_pct'))})\n"
+            f"   Fiyat: {fiyat_s}   Fiyat Δ: {_fmt_pct(s.get('fiyat_fark_pct'))}")
     sat.append("")
-    sat.append(f"Değişim, {kiyas} tarihli kayda göre hesaplanmıştır." if kiyas
-               else "Değişim için geçmiş kayıt yok; sonraki raporda görünecek.")
+    sat.append(f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır." if kiyas
+               else "Δ için geçmiş kayıt yok; sonraki raporda görünecek.")
     sat.append("Kaynak: tefas.gov.tr · Yatırım tavsiyesi değildir.")
     return "\n".join(sat)
 
