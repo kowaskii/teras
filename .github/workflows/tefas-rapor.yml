@@ -2,10 +2,10 @@ name: TEFAS Günlük Fon Raporu
 
 on:
   schedule:
-    # Her gün 08:00 UTC = 11:00 TR. TEFAS önceki iş gününün verisini
-    # yayınlar; bu saatte veri kesin hazır olur.
-    # (GitHub cron'u yoğunlukta 10-30 dk gecikebilir, sorun değil.)
-    - cron: '0 8 * * *'
+    # Her gün 08:17 UTC = 11:17 TR.
+    # Dakika bilerek ':00' değil: GitHub'ın zamanlayıcısında saat başları
+    # en kalabalık slot ve işler orada uzun süre kuyrukta bekliyor.
+    - cron: '17 8 * * *'
   workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
     inputs:
       mail_zorla:
