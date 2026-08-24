@@ -2,11 +2,11 @@ name: TEFAS Günlük Fon Raporu
 
 on:
   schedule:
-    # GEÇİCİ TEST AYARI: 11:02 UTC = 14:02 TR.
-    # Test bitince normal saate dön: '17 8 * * *'  (08:17 UTC = 11:17 TR)
-    # Dakika bilerek ':00' değil: GitHub zamanlayıcısında saat başları en
-    # kalabalık slot ve işler orada uzun süre kuyrukta bekliyor.
-    - cron: '2 11 * * *'
+    # Her gün 07:02 UTC = 10:02 TR.
+    # GitHub zamanlayıcısı bu repoda tutarlı olarak ~30 dk gecikiyor,
+    # yani rapor fiilen 10:30 civarında düşer.
+    # Dakika bilerek ':00' değil: saat başları en kalabalık slot.
+    - cron: '2 7 * * *'
   workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
     inputs:
       mail_zorla:
