@@ -39,8 +39,8 @@ import piyasa
 # ============================ AYARLAR ============================
 # Raporda gruplar arasına belirgin bir ayırıcı çizgi girer.
 FON_GRUPLARI = [
-    ["KLU", "KCV", "KZL", "KGM"],
     ["KPC", "KU3", "KTJ", "KNJ", "KIK", "KSR"],
+    ["KLU", "KCV", "KZL", "KGM"],
 ]
 FONLAR = [kod for grup in FON_GRUPLARI for kod in grup]
 
@@ -75,6 +75,7 @@ KT_ACIK = "#E9F5F2"     # üst bar zemini
 KT_CIZGI = "#CDE4DE"
 KT_METIN = "#16252B"
 KT_GRI = "#6B7C82"
+KT_ACIK_YESIL = "#1CB89B"   # başlıktaki ekip rozeti
 H_ARTI, H_EKSI = "#12805C", "#C0392B"
 
 
@@ -382,21 +383,24 @@ def _ust_bar(kutular):
     """Piyasa göstergeleri: 4'lü tablo ızgarası (mail istemcisi uyumlu)."""
     hucreler = []
     for k in kutular:
-        # değişim satırı boş kalsa da yazılır; kutuların alt satırları hizalı dursun
-        fark_html = (f'<div style="font-family:{FONT};font-size:11px;'
+        # Değişim satırı boş kalsa da yazılır ki kutular aynı yükseklikte
+        # dursun; alt açıklama satırı ise yalnızca içeriği varsa yazılır —
+        # boş bir satır kutunun altında gereksiz boşluk bırakıyordu.
+        fark_html = (f'<div style="font-family:{FONT};font-size:10px;'
                      f'font-weight:700;color:{_html_renk(k.get("delta"))};'
-                     f'margin-top:2px;white-space:nowrap;">'
+                     f'margin-top:3px;white-space:nowrap;">'
                      f'{_kutu_delta(k) or "—"}</div>')
+        alt_html = (f'<div style="font-family:{FONT};font-size:9px;'
+                    f'color:{KT_GRI};margin-top:3px;">{k["alt"]}</div>'
+                    if k["alt"] else "")
         hucreler.append(
-            f'<td width="25%" style="padding:12px 14px;vertical-align:top;'
+            f'<td width="25%" style="padding:9px 14px 10px;vertical-align:top;'
             f'border-right:1px solid {KT_CIZGI};border-bottom:1px solid {KT_CIZGI};">'
-            f'<div style="font-family:{FONT};font-size:10px;letter-spacing:.6px;'
+            f'<div style="font-family:{FONT};font-size:9px;letter-spacing:.6px;'
             f'text-transform:uppercase;color:{KT_GRI};">{k["ad"]}</div>'
-            f'<div style="font-family:{FONT};font-size:17px;font-weight:700;'
-            f'color:{KT_KOYU};margin-top:3px;white-space:nowrap;">{k["deger"]}</div>'
-            f'{fark_html}'
-            f'<div style="font-family:{FONT};font-size:10px;color:{KT_GRI};'
-            f'margin-top:2px;">{k["alt"] or "&nbsp;"}</div></td>')
+            f'<div style="font-family:{FONT};font-size:15px;font-weight:700;'
+            f'color:{KT_KOYU};margin-top:2px;white-space:nowrap;">{k["deger"]}</div>'
+            f'{fark_html}{alt_html}</td>')
     satirlar = []
     for i in range(0, len(hucreler), 4):
         satirlar.append("<tr>" + "".join(hucreler[i:i + 4]) + "</tr>")
@@ -406,11 +410,11 @@ def _ust_bar(kutular):
 
 
 def html_olustur(tarih, satirlar, kiyas, kutular):
-    th = (f"padding:10px 12px;text-align:right;font-family:{FONT};font-size:11px;"
+    th = (f"padding:9px 12px;text-align:right;font-family:{FONT};font-size:10px;"
           f"color:#EAF6F2;text-transform:uppercase;letter-spacing:.5px;"
           f"white-space:nowrap;background:{KT_KOYU};")
     td = (f"padding:9px 12px;border-bottom:1px solid {KT_CIZGI};"
-          f"font-family:{FONT};font-size:14px;color:{KT_METIN};")
+          f"font-family:{FONT};font-size:12px;color:{KT_METIN};")
     num = td + "text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"
 
     sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Fiyat", "Fiyat Δ",
@@ -440,7 +444,7 @@ def html_olustur(tarih, satirlar, kiyas, kutular):
         def alt(ana, kucuk, deger):
             if deger is None:
                 return "—"
-            return (f'{ana}<div style="font-size:11px;font-weight:400;opacity:.8;">'
+            return (f'{ana}<div style="font-size:10px;font-weight:400;opacity:.8;">'
                     f'{kucuk}</div>')
 
         govde.append(
@@ -472,17 +476,18 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
   style="border-collapse:collapse;background:{KT_KOYU};">
     <tr>
       <td style="padding:20px 22px;vertical-align:middle;">
-        <div style="font-family:{FONT};font-size:20px;font-weight:700;color:#fff;
+        <div style="font-family:{FONT};font-size:18px;font-weight:700;color:#fff;
         letter-spacing:.2px;line-height:1.25;">Tematik ve Hisse Senedi Fonları
         Takip Raporu</div>
-        <div style="font-family:{FONT};font-size:12px;color:{KT_ANA};margin-top:6px;">
+        <div style="font-family:{FONT};font-size:11px;color:{KT_ANA};margin-top:6px;">
         Veri tarihi: {tarih or "—"}</div>
       </td>
       <td align="right" style="padding:20px 22px;vertical-align:middle;
       text-align:right;">
-        <div style="font-family:{FONT};font-size:14px;font-weight:700;
-        letter-spacing:1.2px;text-transform:uppercase;color:#FFFFFF;
-        white-space:nowrap;">Ürün Geliştirme</div>
+        <div style="font-family:{FONT};font-size:12px;font-weight:700;
+        letter-spacing:.4px;color:#FFFFFF;
+        background:{KT_ACIK_YESIL};border-radius:4px;padding:8px 14px;
+        display:inline-block;white-space:nowrap;">Ürün Geliştirme Birimi</div>
       </td>
     </tr>
   </table>
@@ -495,7 +500,7 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
     <tbody>{"".join(govde)}</tbody>
   </table>
 
-  <div style="padding:14px 20px;font-family:{FONT};font-size:11px;
+  <div style="padding:13px 20px;font-family:{FONT};font-size:10px;
   color:{KT_GRI};line-height:1.7;">
     {not_}<br>
     Üst bardaki göstergeler T-1 ({t1}) kapanışıdır.<br>
@@ -508,7 +513,7 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
 def duz_metin(tarih, satirlar, kiyas, kutular):
     sat = ["Tematik ve Hisse Senedi Fonları Takip Raporu — "
            f"Veri tarihi: {tarih or '—'}",
-           "ÜRÜN GELİŞTİRME", "", "PİYASA"]
+           "ÜRÜN GELİŞTİRME BİRİMİ", "", "PİYASA"]
     for k in kutular:
         fark = _kutu_delta(k)
         sat.append(f"   {k['ad']}: {k['deger']}"

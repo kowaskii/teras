@@ -2,10 +2,10 @@ name: TEFAS Günlük Fon Raporu
 
 on:
   schedule:
-    # Her gün 06:44 UTC = 09:44 TR.
+    # Her gün 06:45 UTC = 09:45 TR.
     # GitHub zamanlayıcısı bu repoda tutarlı olarak ~30 dk gecikiyor,
     # yani rapor fiilen 10:15 civarında düşer.
-    - cron: '44 6 * * *'
+    - cron: '45 6 * * *'
   workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
     inputs:
       mail_zorla:

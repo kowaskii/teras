@@ -74,7 +74,8 @@ workflow'daki mail adımına geçici olarak `MAIL_HER_ZAMAN: "1"` ekle.
 
 ## Zamanlama
 
-Her gün **06:44 UTC (09:44 TR)**. GitHub'ın zamanlayıcısı bu repoda tutarlı olarak ~30 dakika geciktiği için rapor fiilen 10:15 civarında düşer. Değiştirmek için
+Her gün **06:45 UTC (09:45 TR)**. GitHub'ın zamanlayıcısı bu repoda tutarlı
+olarak ~30 dakika geciktiği için rapor fiilen 10:15 civarında düşer. Değiştirmek için
 `.github/workflows/tefas-rapor.yml` içindeki `cron` satırını düzenle —
 cron **UTC** çalışır, TR saati için 3 saat çıkar.
 
