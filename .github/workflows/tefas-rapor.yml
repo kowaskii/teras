@@ -2,11 +2,10 @@ name: TEFAS Günlük Fon Raporu
 
 on:
   schedule:
-    # Her gün 07:02 UTC = 10:02 TR.
+    # Her gün 06:44 UTC = 09:44 TR.
     # GitHub zamanlayıcısı bu repoda tutarlı olarak ~30 dk gecikiyor,
-    # yani rapor fiilen 10:30 civarında düşer.
-    # Dakika bilerek ':00' değil: saat başları en kalabalık slot.
-    - cron: '2 7 * * *'
+    # yani rapor fiilen 10:15 civarında düşer.
+    - cron: '44 6 * * *'
   workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
     inputs:
       mail_zorla:
@@ -44,6 +43,8 @@ jobs:
           SMTP_SIFRE: ${{ secrets.SMTP_SIFRE }}
           MAIL_ALICI: ${{ secrets.MAIL_ALICI }}
           MAIL_HER_ZAMAN: ${{ inputs.mail_zorla && '1' || '' }}
+          # TLREF + TCMB AOFM için (ücretsiz, yoksa o iki kutu boş kalır)
+          EVDS_ANAHTAR: ${{ secrets.EVDS_ANAHTAR }}
         run: python main.py --mail
 
       - name: Fon geçmişini kaydet

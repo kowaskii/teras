@@ -73,7 +73,7 @@ workflow'daki mail adımına geçici olarak `MAIL_HER_ZAMAN: "1"` ekle.
 
 ## Zamanlama
 
-Her gün **07:02 UTC (10:02 TR)**. GitHub'ın zamanlayıcısı bu repoda tutarlı olarak ~30 dakika geciktiği için rapor fiilen 10:30 civarında düşer. Değiştirmek için
+Her gün **06:44 UTC (09:44 TR)**. GitHub'ın zamanlayıcısı bu repoda tutarlı olarak ~30 dakika geciktiği için rapor fiilen 10:15 civarında düşer. Değiştirmek için
 `.github/workflows/tefas-rapor.yml` içindeki `cron` satırını düzenle —
 cron **UTC** çalışır, TR saati için 3 saat çıkar.
 
@@ -90,6 +90,25 @@ ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
 | `SMTP_SUNUCU` | `smtp.gmail.com` | Başka sağlayıcı için değiştir |
 | `SMTP_PORT` | `465` | 465 = SSL, 587 = STARTTLS |
 | `MAIL_HER_ZAMAN` | — | `1` ise yeni veri olmasa da mail atar |
+| `EVDS_ANAHTAR` | — | TCMB EVDS anahtarı — üst bardaki TLREF ve AOFM için |
+
+## Üst bar (piyasa göstergeleri)
+
+| Gösterge | Kaynak | Anahtar |
+|---|---|---|
+| USD/TRY, EUR/TRY | TCMB günlük kur bülteni | gerekmez |
+| ALTIN ons | api.gold-api.com (XAU/USD) | gerekmez |
+| ALTIN gram | ons × USD/TRY ÷ 31,1035 (hesaplanır) | gerekmez |
+| SOFR | New York FED resmi API | gerekmez |
+| EURIBOR 3A | euribor-rates.eu (günlük), yedek ECB (aylık ort.) | gerekmez |
+| TLREF | TCMB EVDS | **`EVDS_ANAHTAR` gerekir** |
+| TCMB AOFM | TCMB EVDS | **`EVDS_ANAHTAR` gerekir** |
+
+TLREF ve AOFM için ücretsiz anahtar: <https://evds2.tcmb.gov.tr> → üye ol →
+Profil → API Anahtarı. Anahtarı repo secret'ı olarak `EVDS_ANAHTAR` adıyla
+ekle ve workflow'daki mail adımının `env` bloğuna
+`EVDS_ANAHTAR: ${{ secrets.EVDS_ANAHTAR }}` satırını koy. Anahtar yoksa bu iki
+kutu "—" görünür, rapor yine basılır.
 
 ## Veri kaynağı
 
