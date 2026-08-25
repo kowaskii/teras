@@ -8,6 +8,7 @@ canlı (gün içi) fiyatla kapanmış fon fiyatı aynı kutuda karışmaz.
 
 Her fonksiyon başarısız olursa None döner; rapor yine de basılır.
 Kaynaklar (hepsinin erişimi anahtarsız):
+    TLREFK           -> Borsa İstanbul /datum/ veri dosyaları
     USDTRY / EURTRY  -> TCMB kur bülteni arşivi (kurlar/YYYYAA/GGAAYYYY.xml)
     ALTIN ons        -> LBMA altın öğleden sonra fixing'i (gold_pm.json)
     ALTIN gram TL    -> ons * USDTRY / 31.1034768  (aynı günün ikisinden)
@@ -24,20 +25,22 @@ NOT (ALTIN): api.gold-api.com canlı spot veriyor, geçmiş vermiyor; T-1
 kapanışı gerektiği için LBMA'nın günlük fixing serisine geçildi. LBMA
 hafta sonu ve Londra tatillerinde yayın yapmaz, o günler atlanır.
 
-NOT (TLREFK): TLREFK (TL Gecelik Katılım Referans Getiri Oranı) EVDS'te
-YAYINLANMIYOR — EVDS 3 arama servisi bu isimle hiçbir seri döndürmüyor.
-Borsa İstanbul da günlük TLREFK değerini ücretsiz/makine okunur bir uçtan
-vermiyor (veri, datastore.borsaistanbul.com aboneliğinde). Bu yüzden kutu
-EVDS'teki TLREF serisiyle (TP.BISTTLREF.ORAN) dolduruluyor. Elinde bir
-TLREFK kaynağı varsa tek yapman gereken tlrefk() fonksiyonunu doldurmak.
+NOT (TLREFK): TLREFK EVDS'te yayınlanmıyor (EVDS 3 arama servisi bu isimle
+hiçbir seri döndürmüyor). Ama Borsa İstanbul veri dosyalarını /datum/
+dizininde ücretsiz yayınlıyor: TLREFKORANI_D.zip tüm geçmişi, tlrefkorani.csv
+son günü verir. Dizin yapısı borsaistanbul.com/files/DataFilePaths.zip
+içindeki tabloda. TLREFK çekilemezse kutu EVDS'teki TLREF serisine
+(TP.BISTTLREF.ORAN) düşer ve başlığı da TLREF olur.
 
 Her gösterge (deger, ISO tarih, onceki_deger) döndürür; onceki_deger T-2
 gününün değeridir, yani üst bardaki değişim T-1'in günlük değişimidir.
 """
 
 import datetime
+import io
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 
 import requests
 
@@ -284,14 +287,58 @@ def _evds_tarih(kayit):
         return _iso(kayit.get("Tarih"))
 
 
-def tlrefk(son_tarih):
-    """TLREFK (TL Gecelik Katılım Referans Getiri Oranı).
+# ------------------------------- TLREFK -------------------------------
+# Borsa İstanbul veri dosyalarını /datum/ dizininden yayınlıyor; dizin
+# yapısı borsaistanbul.com/files/DataFilePaths.zip içindeki tabloda.
+BIST_DATUM = "https://www.borsaistanbul.com/datum/"
+TLREFK_ARSIV = BIST_DATUM + "TLREFKORANI_D.zip"   # tüm geçmiş (UTF-16, ;)
+TLREFK_GUNLUK = BIST_DATUM + "tlrefkorani.csv"    # yalnızca son gün
 
-    Ücretsiz/makine okunur bir kaynağı yok (bkz. modül başındaki not), bu
-    yüzden None döner ve TLREF'e düşülür. Kaynağa erişimin olursa burayı
-    (deger, iso_tarih, onceki) döndürecek şekilde doldurman yeterli.
+
+def _tlrefk_satirlar(metin):
+    """BIST oran CSV'sinden [(iso_tarih, deger)] üretir.
+
+    Biçim: TARIH;AD;INGILIZCE ADI;KOD;ISIN;DEGER;REPO AOF;ISLEM HACMI
+    Tarih GG/AA/YYYY — _iso() eğik bölülü tarihte euribor'un AA/GG/YYYY
+    biçimini varsaydığı için burada açıkça ayrıştırıyoruz.
     """
-    return None
+    dizi = []
+    for satir in metin.splitlines():
+        parca = satir.split(";")
+        if len(parca) < 6 or parca[3].strip() != "TLREFK":
+            continue
+        try:
+            gun = datetime.datetime.strptime(parca[0].strip(), "%d/%m/%Y").date()
+            dizi.append((gun.isoformat(), float(parca[5].strip())))
+        except ValueError:
+            continue
+    return dizi
+
+
+def tlrefk(son_tarih):
+    """TLREFK (TL Gecelik Katılım Referans Getiri Oranı) -> (deger, iso, onceki).
+
+    İki dosya birleştirilir: arşiv zip'i tüm geçmişi verir ama günlük
+    dosyanın bir gün gerisinden gelir; günlük CSV en taze günü verir ama
+    tek satırdır. Birleşince hem T-1 kesin yakalanır hem de T-2 (değişim
+    için) elde olur. Günlük dosya T-1'den yeniyse _sec() zaten eler.
+    """
+    dizi = {}
+
+    try:
+        ham = _get(TLREFK_ARSIV, sure=30).content
+        with zipfile.ZipFile(io.BytesIO(ham)) as z:
+            dizi.update(_tlrefk_satirlar(z.read(z.namelist()[0]).decode("utf-16")))
+    except (requests.RequestException, zipfile.BadZipFile,
+            UnicodeDecodeError, IndexError, KeyError):
+        pass
+
+    try:
+        dizi.update(_tlrefk_satirlar(_get(TLREFK_GUNLUK).text))
+    except requests.RequestException:
+        pass
+
+    return _sec(list(dizi.items()), son_tarih) if dizi else None
 
 
 def topla(veri_tarihi=None):
@@ -311,8 +358,9 @@ def topla(veri_tarihi=None):
     s = sofr(son)
     e = euribor_1a(son)
     evds = evds_seriler([EVDS_TLREF, EVDS_AOFM], son)
-    katilim = tlrefk(son)
-    tlref = katilim or evds.get(EVDS_TLREF)
+    katilim = tlrefk(son)                       # asıl gösterge
+    oran = katilim or evds.get(EVDS_TLREF)      # TLREFK çekilemezse TLREF
+    oran_ad = "TLREFK" if katilim else "TLREF"
     aofm = evds.get(EVDS_AOFM)
 
     gram = None
@@ -333,10 +381,9 @@ def topla(veri_tarihi=None):
         }
 
     # Alt satırlarda tarih yazmıyoruz; veri tarihi raporun başlığında.
-    yok = "EVDS'te veri bulunamadı"
+    yok = "veri bulunamadı"
     return [
-        kutu("TLREF", "TLREF" if not katilim else "TLREFK", tlref,
-             "" if tlref else yok, 2, sonek="%", puan=True),
+        kutu(oran_ad, oran_ad, oran, "" if oran else yok, 2, sonek="%", puan=True),
         kutu("AOFM", "TCMB AOFM", aofm, "" if aofm else yok, 2, sonek="%", puan=True),
         kutu("USDTRY", "USD/TRY", usd, "", 4),
         kutu("EURTRY", "EUR/TRY", eur, "", 4),
@@ -344,8 +391,10 @@ def topla(veri_tarihi=None):
              2, onek="$"),
         kutu("XAUTRY", "ALTIN gram", gram, "TRY · ons×USD/TRY", 2, sonek=" ₺"),
         kutu("SOFR", "SOFR", s, "", 2, sonek="%", puan=True),
-        kutu("EURIBOR1A", "EURIBOR 1A", e[:3] if e else None,
-             e[3] if e else "", 3, sonek="%", puan=True),
+        # Vade (1 ay) ve "günlük/aylık ort." etiketi kutuda yazmıyor;
+        # kaynak ve vade README'de. Oranlar iki haneli.
+        kutu("EURIBOR", "EURIBOR", e[:3] if e else None, "", 2,
+             sonek="%", puan=True),
     ]
 
 

@@ -480,11 +480,9 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
       </td>
       <td align="right" style="padding:20px 22px;vertical-align:middle;
       text-align:right;">
-        <div style="font-family:{FONT};font-size:13px;font-weight:700;
+        <div style="font-family:{FONT};font-size:14px;font-weight:700;
         letter-spacing:1.2px;text-transform:uppercase;color:#FFFFFF;
-        background:{KT_ANA};border:1px solid #3FBFA5;border-radius:4px;
-        padding:8px 14px;display:inline-block;white-space:nowrap;">
-        Ürün Geliştirme</div>
+        white-space:nowrap;">Ürün Geliştirme</div>
       </td>
     </tr>
   </table>

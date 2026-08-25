@@ -106,19 +106,22 @@ tarihini alıp her kaynaktan **T-1'e kadarki son gözlemi** seçer — hafta son
 ve tatiller böylece kendiliğinden doğru güne oturur.
 
 Her kutuda göstergenin değeri ve günlük değişimi yazar. Oran
-göstergelerinde (TLREF, AOFM, SOFR, EURIBOR) değişim *puan* cinsinden,
-diğerlerinde hem mutlak hem yüzde olarak gösterilir. Tarih kutularda
-yazmaz; raporun başlığındaki veri tarihi yeterlidir.
+göstergeleri (TLREFK, AOFM, SOFR, EURIBOR) virgülden sonra **iki hane**
+gösterir ve değişimleri *puan* cinsindendir; kur/altın kutularında değişim
+hem mutlak hem yüzde yazar. Tarih kutularda yazmaz; raporun başlığındaki
+veri tarihi yeterlidir.
 
 | Gösterge | Kaynak |
 |---|---|
+| TLREFK | Borsa İstanbul `/datum/TLREFKORANI_D.zip` (yedek: `tlrefkorani.csv`) |
+| TCMB AOFM | TCMB EVDS 3 (`TP.APIFON4`) |
 | USD/TRY, EUR/TRY | TCMB kur bülteni arşivi (`kurlar/YYYYAA/GGAAYYYY.xml`) |
 | ALTIN ons | LBMA altın öğleden sonra fixing'i (`prices.lbma.org.uk`) |
 | ALTIN gram | ons × USD/TRY ÷ 31,1035 (aynı günün ikisinden) |
 | SOFR | New York FED resmi API |
-| EURIBOR 1A | euribor-rates.eu (günlük), yedek ECB (aylık ort.) |
-| TLREF | TCMB EVDS 3 (`TP.BISTTLREF.ORAN`) |
-| TCMB AOFM | TCMB EVDS 3 (`TP.APIFON4`) |
+| EURIBOR | euribor-rates.eu **1 aylık**, yedek ECB (aylık ort.) |
+
+EURIBOR kutusunda vade yazmaz; gösterilen değer **1 aylık** EURIBOR'dur.
 
 Hiçbiri API anahtarı istemiyor. Önceki (T-2) değerler de kaynağın
 kendisinden geldiği için değişim ilk çalıştırmada bile doğru çıkar;
@@ -143,13 +146,24 @@ yönlendiriyor, yani çalışmıyor — bu yüzden `EVDS_ANAHTAR` kaldırıldı.
 
 ### TLREFK notu
 
-TLREFK (TL Gecelik Katılım Referans Getiri Oranı) **EVDS'te yayınlanmıyor**;
-EVDS 3 arama servisi bu isimle hiçbir seri döndürmüyor. Borsa İstanbul da
-günlük TLREFK değerini ücretsiz/makine okunur bir uçtan vermiyor (veri
-`datastore.borsaistanbul.com` aboneliğinde). Bu yüzden kutu şimdilik TLREF
-ile dolduruluyor. Erişimin olan bir kaynak varsa `piyasa.py` içindeki
-`tlrefk()` fonksiyonunu `(deger, iso_tarih, onceki)` döndürecek şekilde
-doldurman yeterli — kutu otomatik olarak TLREFK'e döner.
+TLREFK (TL Gecelik Katılım Referans Getiri Oranı) **EVDS'te yayınlanmıyor** —
+EVDS 3 arama servisi bu isimle hiçbir seri döndürmüyor; EVDS'teki tek seri
+katılım tarafı olmayan TLREF (`TP.BISTTLREF.ORAN`).
+
+Ama Borsa İstanbul veri dosyalarını `/datum/` dizininde **ücretsiz ve
+anahtarsız** yayınlıyor. Dizin yapısı
+<https://www.borsaistanbul.com/files/DataFilePaths.zip> içindeki tabloda:
+
+| Dosya | İçerik |
+|---|---|
+| `TLREFKORANI_D.zip` | Tüm geçmiş (UTF-16, `;` ayraçlı, tarih GG/AA/YYYY) |
+| `tlrefkorani.csv` | Yalnızca son gün |
+
+`piyasa.tlrefk()` önce arşiv zip'ini çeker — T-1 ve T-2 birlikte geldiği
+için günlük değişim ilk çalıştırmada doğru çıkar. Zip alınamazsa günlük
+CSV'ye düşer; o durumda değişim `piyasa_gecmis.json`'dan hesaplanır. İkisi de
+başarısız olursa kutu EVDS'teki TLREF'e düşer ve **başlığı da TLREF olur** —
+yani kutuda TLREFK yazıyorsa değer gerçekten TLREFK'tir.
 
 ## Veri kaynağı
 
