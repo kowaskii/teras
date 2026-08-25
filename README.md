@@ -12,7 +12,8 @@ python3 main.py              # sadece terminale bas
 python3 main.py --mail       # rapor + mail (ortam değişkenleri gerekli)
 ```
 
-Takip edilen fonlar `main.py` içindeki `FONLAR` listesinde.
+Takip edilen fonlar `main.py` içindeki `FON_GRUPLARI` listesinde. Her grup
+raporda belirgin bir çizgiyle ayrılır; grup içi sıra listedeki sıradır.
 
 ## Fon büyüklüğü değişimi nasıl hesaplanıyor?
 
@@ -90,25 +91,65 @@ ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
 | `SMTP_SUNUCU` | `smtp.gmail.com` | Başka sağlayıcı için değiştir |
 | `SMTP_PORT` | `465` | 465 = SSL, 587 = STARTTLS |
 | `MAIL_HER_ZAMAN` | — | `1` ise yeni veri olmasa da mail atar |
-| `EVDS_ANAHTAR` | — | TCMB EVDS anahtarı — üst bardaki TLREF ve AOFM için |
 
 ## Üst bar (piyasa göstergeleri)
 
-| Gösterge | Kaynak | Anahtar |
-|---|---|---|
-| USD/TRY, EUR/TRY | TCMB günlük kur bülteni | gerekmez |
-| ALTIN ons | api.gold-api.com (XAU/USD) | gerekmez |
-| ALTIN gram | ons × USD/TRY ÷ 31,1035 (hesaplanır) | gerekmez |
-| SOFR | New York FED resmi API | gerekmez |
-| EURIBOR 3A | euribor-rates.eu (günlük), yedek ECB (aylık ort.) | gerekmez |
-| TLREF | TCMB EVDS | **`EVDS_ANAHTAR` gerekir** |
-| TCMB AOFM | TCMB EVDS | **`EVDS_ANAHTAR` gerekir** |
+### Hangi güne ait?
 
-TLREF ve AOFM için ücretsiz anahtar: <https://evds2.tcmb.gov.tr> → üye ol →
-Profil → API Anahtarı. Anahtarı repo secret'ı olarak `EVDS_ANAHTAR` adıyla
-ekle ve workflow'daki mail adımının `env` bloğuna
-`EVDS_ANAHTAR: ${{ secrets.EVDS_ANAHTAR }}` satırını koy. Anahtar yoksa bu iki
-kutu "—" görünür, rapor yine basılır.
+Fon satırları raporun **veri tarihine (T)** aittir. Üst bardaki piyasa
+göstergelerinin hepsi ise **T-1 gününün kapanış/fixing değeridir**;
+kutulardaki değişim de T-1'in kendi günlük değişimidir (T-1'e karşı T-2).
+
+Sebebi: TEFAS fiyatı kapanmış bir fiyat, canlı spot kur/altın ise gün içi.
+İkisini aynı kutuda göstermek yanıltıcı oluyordu. `piyasa.topla()` fon veri
+tarihini alıp her kaynaktan **T-1'e kadarki son gözlemi** seçer — hafta sonu
+ve tatiller böylece kendiliğinden doğru güne oturur.
+
+Her kutuda göstergenin değeri ve günlük değişimi yazar. Oran
+göstergelerinde (TLREF, AOFM, SOFR, EURIBOR) değişim *puan* cinsinden,
+diğerlerinde hem mutlak hem yüzde olarak gösterilir. Tarih kutularda
+yazmaz; raporun başlığındaki veri tarihi yeterlidir.
+
+| Gösterge | Kaynak |
+|---|---|
+| USD/TRY, EUR/TRY | TCMB kur bülteni arşivi (`kurlar/YYYYAA/GGAAYYYY.xml`) |
+| ALTIN ons | LBMA altın öğleden sonra fixing'i (`prices.lbma.org.uk`) |
+| ALTIN gram | ons × USD/TRY ÷ 31,1035 (aynı günün ikisinden) |
+| SOFR | New York FED resmi API |
+| EURIBOR 1A | euribor-rates.eu (günlük), yedek ECB (aylık ort.) |
+| TLREF | TCMB EVDS 3 (`TP.BISTTLREF.ORAN`) |
+| TCMB AOFM | TCMB EVDS 3 (`TP.APIFON4`) |
+
+Hiçbiri API anahtarı istemiyor. Önceki (T-2) değerler de kaynağın
+kendisinden geldiği için değişim ilk çalıştırmada bile doğru çıkar;
+`piyasa_gecmis.json` yalnızca bir kaynak geçmiş vermezse yedek olarak
+devreye girer. Bu dosya her çalışmadan sonra repoya commit'lenir; gösterge
+başına son 30 kayıt tutulur.
+
+### Altın kaynağı neden değişti?
+
+`api.gold-api.com` canlı spot veriyor, geçmiş vermiyor — T-1 kapanışı
+gerektiği için LBMA'nın günlük fixing serisine geçildi. LBMA hafta sonu ve
+Londra tatillerinde yayın yapmaz; o günler atlanır, bir önceki fixing
+kullanılır.
+
+### EVDS notu
+
+TCMB, EVDS 2'yi **EVDS 3**'e taşıdı. Anahtarla çalışan eski uç
+(`evds2.tcmb.gov.tr/service/evds/...`) artık 302 ile EVDS 3 anasayfasına
+yönlendiriyor, yani çalışmıyor — bu yüzden `EVDS_ANAHTAR` kaldırıldı. Veri
+şimdi EVDS 3 arayüzünün kullandığı anahtarsız uçtan çekiliyor:
+`POST https://evds3.tcmb.gov.tr/igmevdsms-dis/fe`.
+
+### TLREFK notu
+
+TLREFK (TL Gecelik Katılım Referans Getiri Oranı) **EVDS'te yayınlanmıyor**;
+EVDS 3 arama servisi bu isimle hiçbir seri döndürmüyor. Borsa İstanbul da
+günlük TLREFK değerini ücretsiz/makine okunur bir uçtan vermiyor (veri
+`datastore.borsaistanbul.com` aboneliğinde). Bu yüzden kutu şimdilik TLREF
+ile dolduruluyor. Erişimin olan bir kaynak varsa `piyasa.py` içindeki
+`tlrefk()` fonksiyonunu `(deger, iso_tarih, onceki)` döndürecek şekilde
+doldurman yeterli — kutu otomatik olarak TLREFK'e döner.
 
 ## Veri kaynağı
 

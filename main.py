@@ -8,17 +8,22 @@ raporlar. Terminale basar, istenirse mail atar.
 
 Fon verisi -> /api/funds/fonBilgiGetir       (fiyat, AUM, yatırımcı sayısı)
 Veri tarihi -> /api/funds/fonFiyatBilgiGetir
-Piyasa      -> piyasa.py (TCMB, NY FED, ECB, gold-api, EVDS)
+Piyasa      -> piyasa.py (TCMB, NY FED, ECB, LBMA, EVDS 3)
 
 NOT: TEFAS API'si GEÇMİŞ veri vermiyor (tarih parametrelerini yok sayar).
 Δ sütunları bu yüzden GECMIS_DOSYA'daki yerel kayıtla karşılaştırılarak
 hesaplanır; ilk çalışmada kıyas verisi olmadığı için boş görünür.
 
+Fon verileri raporun veri tarihine (T) aittir; üst bardaki piyasa
+göstergeleri ise T-1 gününün kapanış/fixing değerleridir ve kutulardaki
+değişim T-1'in günlük değişimidir. Önceki değerler kaynağın kendisinden
+gelir (bkz. piyasa.py); gelmezse PIYASA_GECMIS_DOSYA'daki yerel kayıt
+yedek olarak kullanılır.
+
 Mail için:  python3 main.py --mail
 Ortam değişkenleri: SMTP_KULLANICI, SMTP_SIFRE, MAIL_ALICI
                     SMTP_SUNUCU (vars. smtp.gmail.com), SMTP_PORT (vars. 465)
                     MAIL_HER_ZAMAN=1 -> yeni veri olmasa da gönder
-                    EVDS_ANAHTAR     -> TLREF ve AOFM için (ücretsiz)
 """
 
 import json
@@ -32,10 +37,17 @@ import requests
 import piyasa
 
 # ============================ AYARLAR ============================
-FONLAR = ["KLU", "KPC", "KU3", "KTJ", "KNJ", "KIK", "KSR"]
+# Raporda gruplar arasına belirgin bir ayırıcı çizgi girer.
+FON_GRUPLARI = [
+    ["KLU", "KCV", "KZL", "KGM"],
+    ["KPC", "KU3", "KTJ", "KNJ", "KIK", "KSR"],
+]
+FONLAR = [kod for grup in FON_GRUPLARI for kod in grup]
 
-GECMIS_DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "fon_gecmis.json")
+_KLASOR = os.path.dirname(os.path.abspath(__file__))
+GECMIS_DOSYA = os.path.join(_KLASOR, "fon_gecmis.json")
+PIYASA_GECMIS_DOSYA = os.path.join(_KLASOR, "piyasa_gecmis.json")
+PIYASA_GECMIS_GUN = 30      # gösterge başına saklanacak kayıt sayısı
 # ================================================================
 
 ROOT = "https://www.tefas.gov.tr"
@@ -144,6 +156,55 @@ def onceki_kayit(gecmis, kod, tarih):
     return (t,) + _kayit_oku(kayitlar[t])
 
 
+# --------------------- piyasa geçmişi (yerel) ---------------------
+
+def _json_yukle(yol):
+    try:
+        with open(yol, encoding="utf-8") as f:
+            veri = json.load(f)
+        return veri if isinstance(veri, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def piyasa_delta(kutular):
+    """Üst bar kutularına günlük değişimi ekler ("delta", "delta_pct").
+
+    Önceki değer öncelikle kaynaktan gelir (kutu["onceki"]); vermeyen
+    göstergeler için yerel geçmişteki en son eski kayda düşülür. Her
+    çalışmada güncel değerler de kaydedilir.
+    """
+    gecmis = _json_yukle(PIYASA_GECMIS_DOSYA)
+    bugun = piyasa.bugun().isoformat()
+
+    for k in kutular:
+        if k.get("sayi") is None:
+            continue
+        tarih = k.get("tarih") or bugun
+        kayitlar = gecmis.setdefault(k["anahtar"], {})
+
+        ref = k.get("onceki")
+        if ref is None:
+            eski = [t for t in kayitlar if t < tarih]
+            if eski:
+                ref = _sayi(kayitlar[max(eski)])
+        if ref:
+            k["delta"] = k["sayi"] - ref
+            k["delta_pct"] = (k["sayi"] / ref - 1) * 100
+
+        kayitlar[tarih] = round(k["sayi"], 6)
+        for t in sorted(kayitlar)[:-PIYASA_GECMIS_GUN]:
+            del kayitlar[t]
+
+    try:
+        with open(PIYASA_GECMIS_DOSYA, "w", encoding="utf-8") as f:
+            json.dump(gecmis, f, ensure_ascii=False, indent=1, sort_keys=True)
+    except OSError as e:
+        print(f"{KIRMIZI}[UYARI] Piyasa geçmişi kaydedilemedi: {e}{RESET}")
+
+    return kutular
+
+
 # --------------------------- biçimleme ---------------------------
 
 def _tr(x, ondalik=2):
@@ -168,16 +229,29 @@ def _fmt_pct(x):
     return "—" if x is None else ("+" if x >= 0 else "") + _tr(x, 2) + "%"
 
 
+def _kutu_delta(k):
+    """Üst bar kutusunun günlük değişimi -> "▲ +0,05 puan" gibi; yoksa ""."""
+    d = k.get("delta")
+    if d is None:
+        return ""
+    ok = "● " if d == 0 else ("▲ " if d > 0 else "▼ ")
+    isaret = "+" if d > 0 else ""
+    if k.get("puan"):        # oran göstergeleri: yüzde değil, puan farkı
+        return f"{ok}{isaret}{_tr(d, k['ondalik'])} puan"
+    return (f"{ok}{isaret}{_tr(d, k['ondalik'])}{k['sonek']}"
+            f" ({_fmt_pct(k.get('delta_pct'))})")
+
+
 def _renk(x):
-    if x is None:
+    if x is None or x == 0:
         return SOLUK
-    return YESIL if x >= 0 else KIRMIZI
+    return YESIL if x > 0 else KIRMIZI
 
 
 def _html_renk(x):
-    if x is None:
+    if x is None or x == 0:
         return KT_GRI
-    return H_ARTI if x >= 0 else H_EKSI
+    return H_ARTI if x > 0 else H_EKSI
 
 
 def _hucre(ham, deger, genislik):
@@ -193,6 +267,7 @@ def rapor_hazirla():
     tarih = ""
     satirlar = []
 
+    grup_no = {kod: i for i, grup in enumerate(FON_GRUPLARI) for kod in grup}
     for kod in FONLAR:
         try:
             g = fon_bilgi(kod)
@@ -200,11 +275,11 @@ def rapor_hazirla():
             print(f"{KIRMIZI}[HATA] {kod}: {e}{RESET}")
             g = None
         if not g:
-            satirlar.append({"kod": kod, "ad": "veri yok"})
+            satirlar.append({"kod": kod, "ad": "veri yok", "grup": grup_no[kod]})
             continue
         if not tarih:
             tarih = veri_tarihi(kod)
-        satirlar.append({"kod": kod, **g})
+        satirlar.append({"kod": kod, "grup": grup_no[kod], **g})
 
     dolu = [s for s in satirlar if s.get("buyukluk") is not None]
     yeni_veri = bool(dolu) and bool(tarih) and any(
@@ -255,6 +330,12 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular):
         print("  " + "".join(f"{k['ad']:<26}" for k in grup).rstrip())
         print("  " + "".join(f"{KALIN}{k['deger']}{RESET}"
                              + " " * max(0, 26 - len(k['deger'])) for k in grup).rstrip())
+        # günlük değişim
+        satir = ""
+        for k in grup:
+            ham = _kutu_delta(k) or "—"
+            satir += f"{_renk(k.get('delta'))}{ham}{RESET}" + " " * max(0, 26 - len(ham))
+        print("  " + satir.rstrip())
     print(cizgi)
 
     print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'AUM':>{W[2]}} {'AUM Δ':>{W[3]}} "
@@ -262,7 +343,12 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular):
           f"{'Yatırımcı Δ':>{W[7]}}")
     print(cizgi)
 
+    kalin_cizgi = "  " + "=" * (sum(W) + len(W) - 1)
+    onceki_grup = None
     for s in satirlar:
+        if onceki_grup is not None and s.get("grup") != onceki_grup:
+            print(kalin_cizgi)
+        onceki_grup = s.get("grup")
         ad = s["ad"]
         ad_kisa = (ad[:W[1] - 2] + "..") if len(ad) > W[1] else ad
         fiyat = s.get("fiyat")
@@ -282,7 +368,8 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular):
                           if kiyas else
                           "Δ için geçmiş kayıt yok; sonraki çalışmada dolacak.")
           + f"{RESET}")
-    print(f"  {SOLUK}Kaynak: tefas.gov.tr, TCMB, NY FED, ECB · "
+    print(f"  {SOLUK}Üst bar T-1 ({piyasa.t1_gunu(tarih)}) kapanışıdır · "
+          f"Kaynak: tefas.gov.tr, TCMB, NY FED, ECB, LBMA · "
           f"Yatırım tavsiyesi değildir.{RESET}")
 
 
@@ -295,6 +382,11 @@ def _ust_bar(kutular):
     """Piyasa göstergeleri: 4'lü tablo ızgarası (mail istemcisi uyumlu)."""
     hucreler = []
     for k in kutular:
+        # değişim satırı boş kalsa da yazılır; kutuların alt satırları hizalı dursun
+        fark_html = (f'<div style="font-family:{FONT};font-size:11px;'
+                     f'font-weight:700;color:{_html_renk(k.get("delta"))};'
+                     f'margin-top:2px;white-space:nowrap;">'
+                     f'{_kutu_delta(k) or "—"}</div>')
         hucreler.append(
             f'<td width="25%" style="padding:12px 14px;vertical-align:top;'
             f'border-right:1px solid {KT_CIZGI};border-bottom:1px solid {KT_CIZGI};">'
@@ -302,8 +394,9 @@ def _ust_bar(kutular):
             f'text-transform:uppercase;color:{KT_GRI};">{k["ad"]}</div>'
             f'<div style="font-family:{FONT};font-size:17px;font-weight:700;'
             f'color:{KT_KOYU};margin-top:3px;white-space:nowrap;">{k["deger"]}</div>'
+            f'{fark_html}'
             f'<div style="font-family:{FONT};font-size:10px;color:{KT_GRI};'
-            f'margin-top:2px;">{k["alt"]}</div></td>')
+            f'margin-top:2px;">{k["alt"] or "&nbsp;"}</div></td>')
     satirlar = []
     for i in range(0, len(hucreler), 4):
         satirlar.append("<tr>" + "".join(hucreler[i:i + 4]) + "</tr>")
@@ -325,8 +418,18 @@ def html_olustur(tarih, satirlar, kiyas, kutular):
     bas = "".join(f'<th style="{th}{"text-align:left;" if i < 2 else ""}">{s}</th>'
                   for i, s in enumerate(sut))
 
+    ayirici = (f'<tr><td colspan="{len(sut)}" style="padding:0;'
+               f'border-top:3px solid {KT_KOYU};'
+               f'border-bottom:1px solid {KT_CIZGI};'
+               f'background:{KT_ACIK};height:8px;line-height:8px;'
+               f'font-size:0;">&nbsp;</td></tr>')
+
     govde = []
+    onceki_grup = None
     for i, s in enumerate(satirlar):
+        if onceki_grup is not None and s.get("grup") != onceki_grup:
+            govde.append(ayirici)
+        onceki_grup = s.get("grup")
         zemin = "#FFFFFF" if i % 2 == 0 else "#F7FBFA"
         fiyat = s.get("fiyat")
         fiyat_s = _tr(fiyat, 4) if isinstance(fiyat, (int, float)) else "—"
@@ -355,6 +458,7 @@ def html_olustur(tarih, satirlar, kiyas, kutular):
             f'{alt(_fmt_adet(yat_d, True), _fmt_pct(yat_p), yat_d)}</td>'
             f'</tr>')
 
+    t1 = piyasa.t1_gunu(tarih)
     not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır; AUM, fiyat ve "
             f"yatırımcı sayısı aynı tarihle kıyaslanır."
             if kiyas else
@@ -364,12 +468,26 @@ def html_olustur(tarih, satirlar, kiyas, kutular):
 <div style="max-width:1080px;margin:0 auto;background:#fff;
 border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
 
-  <div style="background:{KT_KOYU};padding:20px 22px;">
-    <div style="font-family:{FONT};font-size:19px;font-weight:700;color:#fff;
-    letter-spacing:.2px;">Kuveyt Türk Portföy · Günlük Fon Raporu</div>
-    <div style="font-family:{FONT};font-size:12px;color:{KT_ANA};margin-top:5px;">
-    Veri tarihi: {tarih or "—"}</div>
-  </div>
+  <table cellpadding="0" cellspacing="0" width="100%"
+  style="border-collapse:collapse;background:{KT_KOYU};">
+    <tr>
+      <td style="padding:20px 22px;vertical-align:middle;">
+        <div style="font-family:{FONT};font-size:20px;font-weight:700;color:#fff;
+        letter-spacing:.2px;line-height:1.25;">Tematik ve Hisse Senedi Fonları
+        Takip Raporu</div>
+        <div style="font-family:{FONT};font-size:12px;color:{KT_ANA};margin-top:6px;">
+        Veri tarihi: {tarih or "—"}</div>
+      </td>
+      <td align="right" style="padding:20px 22px;vertical-align:middle;
+      text-align:right;">
+        <div style="font-family:{FONT};font-size:13px;font-weight:700;
+        letter-spacing:1.2px;text-transform:uppercase;color:#FFFFFF;
+        background:{KT_ANA};border:1px solid #3FBFA5;border-radius:4px;
+        padding:8px 14px;display:inline-block;white-space:nowrap;">
+        Ürün Geliştirme</div>
+      </td>
+    </tr>
+  </table>
 
   {_ust_bar(kutular)}
 
@@ -382,18 +500,28 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
   <div style="padding:14px 20px;font-family:{FONT};font-size:11px;
   color:{KT_GRI};line-height:1.7;">
     {not_}<br>
-    Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · gold-api<br>
+    Üst bardaki göstergeler T-1 ({t1}) kapanışıdır.<br>
+    Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · LBMA<br>
     Yatırım tavsiyesi değildir.
   </div>
 </div></div>"""
 
 
 def duz_metin(tarih, satirlar, kiyas, kutular):
-    sat = [f"TEFAS Günlük Fon Raporu — Veri tarihi: {tarih or '—'}", "", "PİYASA"]
+    sat = ["Tematik ve Hisse Senedi Fonları Takip Raporu — "
+           f"Veri tarihi: {tarih or '—'}",
+           "ÜRÜN GELİŞTİRME", "", "PİYASA"]
     for k in kutular:
-        sat.append(f"   {k['ad']}: {k['deger']}   ({k['alt']})")
+        fark = _kutu_delta(k)
+        sat.append(f"   {k['ad']}: {k['deger']}"
+                   + (f"   {fark}" if fark else "")
+                   + (f"   ({k['alt']})" if k['alt'] else ""))
     sat.append("")
+    onceki_grup = None
     for s in satirlar:
+        if onceki_grup is not None and s.get("grup") != onceki_grup:
+            sat.append("=" * 60)
+        onceki_grup = s.get("grup")
         fiyat = s.get("fiyat")
         fiyat_s = _tr(fiyat, 4) if isinstance(fiyat, (int, float)) else "—"
         aum_d, yat_d = s.get("aum_delta"), s.get("yat_delta")
@@ -408,7 +536,8 @@ def duz_metin(tarih, satirlar, kiyas, kutular):
             f" ({_fmt_pct(s.get('yat_delta_pct'))})")
     sat += ["", (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır." if kiyas
                  else "Δ için geçmiş kayıt yok; sonraki raporda dolacak."),
-            "Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · gold-api",
+            f"Üst bardaki göstergeler T-1 ({piyasa.t1_gunu(tarih)}) kapanışıdır.",
+            "Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · LBMA",
             "Yatırım tavsiyesi değildir."]
     return "\n".join(sat)
 
@@ -458,7 +587,7 @@ def main():
     print("Veriler çekiliyor (TEFAS + piyasa)...\n")
 
     tarih, satirlar, kiyas, yeni_veri = rapor_hazirla()
-    kutular = piyasa.topla()
+    kutular = piyasa_delta(piyasa.topla(tarih))
     terminal_yaz(tarih, satirlar, kiyas, kutular)
 
     if not any(s.get("buyukluk") is not None for s in satirlar):
