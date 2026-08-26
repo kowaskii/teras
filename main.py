@@ -3,22 +3,24 @@
 TEFAS Günlük Fon Raporu
 -----------------------
 Kuveyt Türk Portföy fonlarının AUM, fiyat ve yatırımcı sayısını; bunların
-bir önceki kayda göre değişimini (Δ) ve üst barda piyasa göstergelerini
-raporlar. Terminale basar, istenirse mail atar.
+bir önceki kayda göre değişimini (Δ), üst barda piyasa göstergelerini ve
+altında pay endekslerini raporlar. Terminale basar, istenirse mail atar.
 
 Fon verisi -> /api/funds/fonBilgiGetir       (fiyat, AUM, yatırımcı sayısı)
 Veri tarihi -> /api/funds/fonFiyatBilgiGetir
 Piyasa      -> piyasa.py (TCMB, NY FED, ECB, LBMA, EVDS 3)
+Endeksler   -> piyasa.py (Borsa İstanbul, FT)
 
 NOT: TEFAS API'si GEÇMİŞ veri vermiyor (tarih parametrelerini yok sayar).
 Δ sütunları bu yüzden GECMIS_DOSYA'daki yerel kayıtla karşılaştırılarak
 hesaplanır; ilk çalışmada kıyas verisi olmadığı için boş görünür.
 
 Fon verileri raporun veri tarihine (T) aittir; üst bardaki piyasa
-göstergeleri ise T-1 gününün kapanış/fixing değerleridir ve kutulardaki
-değişim T-1'in günlük değişimidir. Önceki değerler kaynağın kendisinden
-gelir (bkz. piyasa.py); gelmezse PIYASA_GECMIS_DOSYA'daki yerel kayıt
-yedek olarak kullanılır.
+göstergeleri ve altındaki endeks şeridi ise T-1 gününün kapanış/fixing
+değerleridir, kutulardaki değişim de T-1'in günlük değişimidir. Önceki
+değerler kaynağın kendisinden gelir (bkz. piyasa.py); gelmezse
+PIYASA_GECMIS_DOSYA'daki yerel kayıt yedek olarak kullanılır (BIST
+endeksleri T-2'yi kaynaktan alamadığı için hep bu yedeği kullanır).
 
 Mail için:  python3 main.py --mail
 Ortam değişkenleri: SMTP_KULLANICI, SMTP_SIFRE, MAIL_ALICI
@@ -72,10 +74,12 @@ YESIL, KIRMIZI, SOLUK, KALIN, RESET = (
 KT_KOYU = "#00594A"     # başlık bandı
 KT_ANA = "#16A086"      # vurgu
 KT_ACIK = "#E9F5F2"     # üst bar zemini
+KT_SERIT = "#F4FAF8"    # endeks şeridi zemini (üst barla tablo arası)
 KT_CIZGI = "#CDE4DE"
 KT_METIN = "#16252B"
 KT_GRI = "#6B7C82"
-KT_ACIK_YESIL = "#1CB89B"   # başlıktaki ekip rozeti
+KT_ROZET = "#0C6754"        # başlıktaki ekip rozeti (banttan bir tık açık)
+KT_ROZET_METIN = "#BDE3D9"  # rozet yazısı: yumuşak nane
 H_ARTI, H_EKSI = "#12805C", "#C0392B"
 
 
@@ -206,6 +210,39 @@ def piyasa_delta(kutular):
     return kutular
 
 
+def endeks_t1_kilitle(kutular, son_tarih):
+    """Endeks kutularını T-1'e sabitler; yerel geçmiş daha tazeyse onu kullanır.
+
+    Kaynak sıralaması: (1) kaynağın T-1'e kadarki en yeni gözlemi,
+    (2) piyasa_gecmis.json'daki daha taze ama yine T-1'i geçmeyen kayıt,
+    (3) hiçbiri yoksa piyasa._sec_endeks'in bıraktığı en yeni kapanış —
+    o da kutunun altında tarihiyle görünür.
+
+    (2) iki durumda iş görüyor: BIST Katılım 100'ün hiçbir yerde tarihsel
+    serisi olmadığı için biriktirdiğimiz kayıt tek arşiv; ayrıca rapor
+    BIST kapanışından (18:20 TR) sonra elle çalıştırılırsa günlük dosyada
+    artık T'nin kapanışı olur ve kutu buradan T-1'e geri çekilir.
+    """
+    gecmis = _json_yukle(PIYASA_GECMIS_DOSYA)
+    for k in kutular:
+        kayitlar = gecmis.get(k["anahtar"], {})
+        uygun = [t for t in kayitlar if t <= son_tarih]
+        if not uygun:
+            continue
+        t = max(uygun)
+        simdiki = k.get("tarih") or ""
+        if simdiki and simdiki <= son_tarih and simdiki >= t:
+            continue                      # kaynak zaten en az bu kadar taze
+        sayi = _sayi(kayitlar[t])
+        if sayi is None:
+            continue
+        # Değer değişti: kaynağın "önceki"si artık geçerli değil, günlük
+        # değişimi piyasa_delta yerel geçmişten kursun.
+        k.update(sayi=sayi, tarih=t, onceki=None, alt="",
+                 deger=k["onek"] + _tr(sayi, k["ondalik"]) + k["sonek"])
+    return kutular
+
+
 # --------------------------- biçimleme ---------------------------
 
 def _tr(x, ondalik=2):
@@ -239,6 +276,8 @@ def _kutu_delta(k):
     isaret = "+" if d > 0 else ""
     if k.get("puan"):        # oran göstergeleri: yüzde değil, puan farkı
         return f"{ok}{isaret}{_tr(d, k['ondalik'])} puan"
+    if k.get("yuzde"):       # endeksler: puan farkı yerine yalnız yüzde
+        return f"{ok}{_fmt_pct(k.get('delta_pct'))}"
     return (f"{ok}{isaret}{_tr(d, k['ondalik'])}{k['sonek']}"
             f" ({_fmt_pct(k.get('delta_pct'))})")
 
@@ -315,9 +354,33 @@ def rapor_hazirla():
 
 # ---------------------------- terminal ----------------------------
 
-def terminal_yaz(tarih, satirlar, kiyas, kutular):
+def _deger_yazisi(k):
+    """Kutunun değeri; varsa yanındaki ikinci rakamla birlikte."""
+    return k["deger"] + (" " + k["yan"] if k.get("yan") else "")
+
+
+def _kutu_izgara(kutular, sutun, genislik):
+    """Kutuları ad / değer / değişim olmak üzere üç satır halinde basar."""
+    for i in range(0, len(kutular), sutun):
+        grup = kutular[i:i + sutun]
+        print("  " + "".join(f"{k['ad']:<{genislik}}" for k in grup).rstrip())
+        print("  " + "".join(f"{KALIN}{k['deger']}{RESET}"
+                             + (f"{SOLUK} {k['yan']}{RESET}"
+                                if k.get("yan") else "")
+                             + " " * max(0, genislik - len(_deger_yazisi(k)))
+                             for k in grup).rstrip())
+        satir = ""
+        for k in grup:
+            ham = _kutu_delta(k) or "—"
+            satir += (f"{_renk(k.get('delta'))}{ham}{RESET}"
+                      + " " * max(0, genislik - len(ham)))
+        print("  " + satir.rstrip())
+
+
+def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
     W = (5, 28, 18, 16, 9, 9, 10, 10)
     cizgi = "  " + "-" * (sum(W) + len(W) - 1)
+    ince = "  " + "·" * (sum(W) + len(W) - 1)
 
     baslik = f"  {KALIN}TEFAS Günlük Fon Raporu{RESET}"
     if tarih:
@@ -326,17 +389,11 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular):
 
     # üst bar: piyasa göstergeleri, satır başına dört kutu
     print(cizgi)
-    for i in range(0, len(kutular), 4):
-        grup = kutular[i:i + 4]
-        print("  " + "".join(f"{k['ad']:<26}" for k in grup).rstrip())
-        print("  " + "".join(f"{KALIN}{k['deger']}{RESET}"
-                             + " " * max(0, 26 - len(k['deger'])) for k in grup).rstrip())
-        # günlük değişim
-        satir = ""
-        for k in grup:
-            ham = _kutu_delta(k) or "—"
-            satir += f"{_renk(k.get('delta'))}{ham}{RESET}" + " " * max(0, 26 - len(ham))
-        print("  " + satir.rstrip())
+    _kutu_izgara(kutular, 4, 26)
+    # endeks şeridi: aynı ızgara (mailde daha küçük punto ile tek satır)
+    if endeksler:
+        print(ince)
+        _kutu_izgara(endeksler, 4, 26)
     print(cizgi)
 
     print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'AUM':>{W[2]}} {'AUM Δ':>{W[3]}} "
@@ -369,9 +426,9 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular):
                           if kiyas else
                           "Δ için geçmiş kayıt yok; sonraki çalışmada dolacak.")
           + f"{RESET}")
-    print(f"  {SOLUK}Üst bar T-1 ({piyasa.t1_gunu(tarih)}) kapanışıdır · "
-          f"Kaynak: tefas.gov.tr, TCMB, NY FED, ECB, LBMA · "
-          f"Yatırım tavsiyesi değildir.{RESET}")
+    print(f"  {SOLUK}Üst bar ve endeksler T-1 ({piyasa.t1_gunu(tarih)}) "
+          f"kapanışıdır · Kaynak: tefas.gov.tr, TCMB, Borsa İstanbul, "
+          f"NY FED, ECB, LBMA, FT · Yatırım tavsiyesi değildir.{RESET}")
 
 
 # ------------------------------ mail ------------------------------
@@ -393,13 +450,19 @@ def _ust_bar(kutular):
         alt_html = (f'<div style="font-family:{FONT};font-size:9px;'
                     f'color:{KT_GRI};margin-top:3px;">{k["alt"]}</div>'
                     if k["alt"] else "")
+        # Değerin yanına giren ikinci rakam (TLREFK'de enflasyondan
+        # arındırılmış hali); ana değerden ayrışsın diye küçük ve soluk.
+        yan_html = (f'<span style="font-size:10px;font-weight:600;'
+                    f'color:{KT_GRI};margin-left:5px;">{k["yan"]}</span>'
+                    if k.get("yan") else "")
         hucreler.append(
             f'<td width="25%" style="padding:9px 14px 10px;vertical-align:top;'
             f'border-right:1px solid {KT_CIZGI};border-bottom:1px solid {KT_CIZGI};">'
             f'<div style="font-family:{FONT};font-size:9px;letter-spacing:.6px;'
             f'text-transform:uppercase;color:{KT_GRI};">{k["ad"]}</div>'
             f'<div style="font-family:{FONT};font-size:15px;font-weight:700;'
-            f'color:{KT_KOYU};margin-top:2px;white-space:nowrap;">{k["deger"]}</div>'
+            f'color:{KT_KOYU};margin-top:2px;white-space:nowrap;">{k["deger"]}'
+            f'{yan_html}</div>'
             f'{fark_html}{alt_html}</td>')
     satirlar = []
     for i in range(0, len(hucreler), 4):
@@ -409,7 +472,50 @@ def _ust_bar(kutular):
             f'{"".join(satirlar)}</table>')
 
 
-def html_olustur(tarih, satirlar, kiyas, kutular):
+ENDEKS_SUTUN = 7        # şeritte satır başına kutu
+
+
+def _endeks_bar(kutular):
+    """Endeks şeridi: üst barla aynı ızgara, bir tık küçük punto.
+
+    Satır başına ENDEKS_SUTUN kutu; son satır eksik kalırsa boş hücreyle
+    tamamlanır ki sütun genişlikleri kaymasın.
+    """
+    if not kutular:
+        return ""
+    genislik = f"{100 / ENDEKS_SUTUN:.4f}%"
+    hucreler = []
+    for k in kutular:
+        # "S&P 500" adı HTML'e girdiği için & kaçırılıyor.
+        ad = k["ad"].replace("&", "&amp;")
+        # Alt satır yalnız içeriği varsa yazılır (kaynak çöktüyse
+        # "veri bulunamadı").
+        alt_html = (f'<div style="font-family:{FONT};font-size:8px;'
+                    f'color:{KT_GRI};margin-top:2px;white-space:nowrap;">'
+                    f'{k["alt"]}</div>' if k["alt"] else "")
+        hucreler.append(
+            f'<td width="{genislik}" style="padding:7px 10px 8px;vertical-align:top;'
+            f'border-right:1px solid {KT_CIZGI};border-bottom:1px solid {KT_CIZGI};">'
+            f'<div style="font-family:{FONT};font-size:8px;letter-spacing:.5px;'
+            f'text-transform:uppercase;color:{KT_GRI};white-space:nowrap;">{ad}</div>'
+            f'<div style="font-family:{FONT};font-size:12px;font-weight:700;'
+            f'color:{KT_KOYU};margin-top:2px;white-space:nowrap;">{k["deger"]}</div>'
+            f'<div style="font-family:{FONT};font-size:9px;font-weight:700;'
+            f'color:{_html_renk(k.get("delta"))};margin-top:2px;white-space:nowrap;">'
+            f'{_kutu_delta(k) or "—"}</div>{alt_html}</td>')
+    bos = (f'<td width="{genislik}" style="border-bottom:1px solid '
+           f'{KT_CIZGI};">&nbsp;</td>')
+    satirlar = []
+    for i in range(0, len(hucreler), ENDEKS_SUTUN):
+        grup = hucreler[i:i + ENDEKS_SUTUN]
+        grup += [bos] * (ENDEKS_SUTUN - len(grup))
+        satirlar.append("<tr>" + "".join(grup) + "</tr>")
+    return (f'<table cellpadding="0" cellspacing="0" width="100%" '
+            f'style="border-collapse:collapse;background:{KT_SERIT};">'
+            f'{"".join(satirlar)}</table>')
+
+
+def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
     th = (f"padding:9px 12px;text-align:right;font-family:{FONT};font-size:10px;"
           f"color:#EAF6F2;text-transform:uppercase;letter-spacing:.5px;"
           f"white-space:nowrap;background:{KT_KOYU};")
@@ -484,15 +590,17 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
       </td>
       <td align="right" style="padding:20px 22px;vertical-align:middle;
       text-align:right;">
-        <div style="font-family:{FONT};font-size:12px;font-weight:700;
-        letter-spacing:.4px;color:#FFFFFF;
-        background:{KT_ACIK_YESIL};border-radius:4px;padding:8px 14px;
+        <div style="font-family:{FONT};font-size:11px;font-weight:500;
+        letter-spacing:.7px;color:{KT_ROZET_METIN};
+        background:{KT_ROZET};border:1px solid #1A7663;border-radius:14px;
+        padding:6px 15px;
         display:inline-block;white-space:nowrap;">Ürün Geliştirme Birimi</div>
       </td>
     </tr>
   </table>
 
   {_ust_bar(kutular)}
+  {_endeks_bar(endeksler)}
 
   <table cellpadding="0" cellspacing="0" width="100%"
   style="border-collapse:collapse;">
@@ -503,22 +611,28 @@ border:1px solid {KT_CIZGI};border-radius:10px;overflow:hidden;">
   <div style="padding:13px 20px;font-family:{FONT};font-size:10px;
   color:{KT_GRI};line-height:1.7;">
     {not_}<br>
-    Üst bardaki göstergeler T-1 ({t1}) kapanışıdır.<br>
-    Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · LBMA<br>
+    Üst bardaki göstergeler ve endeksler T-1 ({t1}) kapanışıdır.<br>
+    Kaynaklar: tefas.gov.tr · TCMB · Borsa İstanbul · NY FED · ECB · LBMA · FT<br>
     Yatırım tavsiyesi değildir.
   </div>
 </div></div>"""
 
 
-def duz_metin(tarih, satirlar, kiyas, kutular):
+def duz_metin(tarih, satirlar, kiyas, kutular, endeksler):
+    def kutu_satirlari(grup):
+        for k in grup:
+            fark = _kutu_delta(k)
+            yield (f"   {k['ad']}: {_deger_yazisi(k)}"
+                   + (f"   {fark}" if fark else "")
+                   + (f"   ({k['alt']})" if k['alt'] else ""))
+
     sat = ["Tematik ve Hisse Senedi Fonları Takip Raporu — "
            f"Veri tarihi: {tarih or '—'}",
            "ÜRÜN GELİŞTİRME BİRİMİ", "", "PİYASA"]
-    for k in kutular:
-        fark = _kutu_delta(k)
-        sat.append(f"   {k['ad']}: {k['deger']}"
-                   + (f"   {fark}" if fark else "")
-                   + (f"   ({k['alt']})" if k['alt'] else ""))
+    sat += kutu_satirlari(kutular)
+    if endeksler:
+        sat += ["", "ENDEKSLER"]
+        sat += kutu_satirlari(endeksler)
     sat.append("")
     onceki_grup = None
     for s in satirlar:
@@ -539,8 +653,10 @@ def duz_metin(tarih, satirlar, kiyas, kutular):
             f" ({_fmt_pct(s.get('yat_delta_pct'))})")
     sat += ["", (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır." if kiyas
                  else "Δ için geçmiş kayıt yok; sonraki raporda dolacak."),
-            f"Üst bardaki göstergeler T-1 ({piyasa.t1_gunu(tarih)}) kapanışıdır.",
-            "Kaynaklar: tefas.gov.tr · TCMB · NY FED · ECB · LBMA",
+            f"Üst bardaki göstergeler ve endeksler T-1 "
+            f"({piyasa.t1_gunu(tarih)}) kapanışıdır.",
+            "Kaynaklar: tefas.gov.tr · TCMB · Borsa İstanbul · NY FED · "
+            "ECB · LBMA · FT",
             "Yatırım tavsiyesi değildir."]
     return "\n".join(sat)
 
@@ -587,11 +703,13 @@ def mail_gonder(konu, html, metin):
 
 def main():
     mail_iste = "--mail" in sys.argv
-    print("Veriler çekiliyor (TEFAS + piyasa)...\n")
+    print("Veriler çekiliyor (TEFAS + piyasa + endeksler)...\n")
 
     tarih, satirlar, kiyas, yeni_veri = rapor_hazirla()
-    kutular = piyasa_delta(piyasa.topla(tarih))
-    terminal_yaz(tarih, satirlar, kiyas, kutular)
+    kutular, endeksler = piyasa.topla(tarih), piyasa.endeksler(tarih)
+    endeks_t1_kilitle(endeksler, piyasa.t1_gunu(tarih).isoformat())
+    piyasa_delta(kutular + endeksler)      # ikisi de aynı yerel geçmişe yazar
+    terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler)
 
     if not any(s.get("buyukluk") is not None for s in satirlar):
         print(f"\n{KIRMIZI}Hiçbir fon için veri alınamadı.{RESET}")
@@ -605,8 +723,8 @@ def main():
 
     konu = f"Kuveyt Türk Portföy · Fon Raporu — {tarih}" if tarih else "Fon Raporu"
     ok = mail_gonder(konu,
-                     html_olustur(tarih, satirlar, kiyas, kutular),
-                     duz_metin(tarih, satirlar, kiyas, kutular))
+                     html_olustur(tarih, satirlar, kiyas, kutular, endeksler),
+                     duz_metin(tarih, satirlar, kiyas, kutular, endeksler))
     return 0 if ok else 1
 
 

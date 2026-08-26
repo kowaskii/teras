@@ -1,8 +1,9 @@
 # TEFAS Günlük Fon Raporu
 
 Belirtilen TEFAS fonlarının günlük getirisini, fon büyüklüğünü ve
-büyüklükteki günlük değişimi raporlar. GitHub Actions ile her gün
-otomatik çalışıp mail atar.
+büyüklükteki günlük değişimi; üstünde piyasa göstergelerini ve pay
+endekslerini raporlar. GitHub Actions ile her gün otomatik çalışıp
+mail atar.
 
 ## Yerel kullanım
 
@@ -121,8 +122,25 @@ veri tarihi yeterlidir.
 | ALTIN gram | ons × USD/TRY ÷ 31,1035 (aynı günün ikisinden) |
 | SOFR | New York FED resmi API |
 | EURIBOR | euribor-rates.eu **1 aylık**, yedek ECB (aylık ort.) |
+| TÜFE (yıllık) | TCMB EVDS 3 `TP.TUKFIY2025.GENEL` (TÜİK, aylık) |
 
 EURIBOR kutusunda vade yazmaz; gösterilen değer **1 aylık** EURIBOR'dur.
+
+### TLREFK kutusundaki reel rakam
+
+TLREFK'nin hemen yanında, küçük puntoyla, enflasyondan arındırılmış hali
+yazar (ör. `36,80% · reel +5,05 puan`); kutunun altında da hangi TÜFE'ye
+göre hesaplandığı görünür (`TÜFE %31,75 · Tem 2026`).
+
+- Hesap **basit farktır**: `TLREFK − yıllık TÜFE`. Bileşik (Fisher) reel
+  getiri değil; istenirse `piyasa.topla()` içindeki tek satır değişir.
+- Yıllık TÜFE, `TP.TUKFIY2025.GENEL` serisinin son gözlemi ile 12 ay
+  öncesi karşılaştırılarak bulunur. TÜİK endeksi **2025=100**'e bazladı;
+  eski `TP.FG.J0` serisi arşive alınıp 01-2026'da kesildiği için o
+  kullanılamıyor.
+- TÜFE aylık yayınlandığından bu rakam ayın enflasyon açıklamasına kadar
+  sabit kalır — günlük oranın aksine her gün değişmez, bu yüzden ait
+  olduğu ay kutuda yazar.
 
 Hiçbiri API anahtarı istemiyor. Önceki (T-2) değerler de kaynağın
 kendisinden geldiği için değişim ilk çalıştırmada bile doğru çıkar;
@@ -165,6 +183,103 @@ için günlük değişim ilk çalıştırmada doğru çıkar. Zip alınamazsa g�
 CSV'ye düşer; o durumda değişim `piyasa_gecmis.json`'dan hesaplanır. İkisi de
 başarısız olursa kutu EVDS'teki TLREF'e düşer ve **başlığı da TLREF olur** —
 yani kutuda TLREFK yazıyorsa değer gerçekten TLREFK'tir.
+
+## Endeks şeridi
+
+Üst barın hemen altında, fon tablosunun üstünde, **daha küçük puntoyla**
+yedi pay endeksi yazar: iki BIST, iki geniş ABD endeksi ve fon
+temalarıyla eşleşen üç tematik endeks (enerji, teknoloji,
+elektrifikasyon). Bunlar da üst bar gibi **T-1 kapanışıdır**; kutuda
+endeksin seviyesi ve günlük **yüzde** değişimi görünür (endeks seviyesinde
+puan farkı okunaklı bir bilgi taşımadığı için yüzde tercih edildi).
+
+| Endeks | Kaynak |
+|---|---|
+| BIST 100 (`XU100`) | TCMB EVDS 3 `TP.MK.F.BILESIK` (arşiv) + BIST `/datum/PayEndeksleri.zip` (son gün) |
+| BIST Katılım 100 (`XK100`) | BIST `/datum/PayEndeksleri.zip` + TradingView tarayıcısı (yalnız önceki kapanış) |
+| S&P 500 | FT grafik ucu (`markets.ft.com/data/chartapi/series`) |
+| S&P 500 Shariah | FT grafik ucu |
+| S&P 500 Energy (`SP500-10`, sektör) | FT grafik ucu |
+| Nasdaq-100 Tech (`NDXT`) | FT grafik ucu |
+| EN Electrification (`ELECP`, Euronext) | FT grafik ucu |
+
+### BIST tarafında T-1 nasıl garanti ediliyor?
+
+`PayEndeksleri.zip` **yalnızca son işlem gününü** veriyor; BIST endeks
+seviyelerini geçmişe dönük veren başka bir Borsa İstanbul kaynağı da yok
+(günlük bülten arşivi `thb…zip` hisse bazlı, endeks değeri içermiyor;
+`EVM_ENDEKSVOLATILITE.D.zip` yalnız volatilite taşıyor; `DataStore`
+girişli/ücretli; `_D.zip` kalıbında bir endeks arşivi mevcut değil).
+
+**BIST 100** için boşluğu TCMB EVDS dolduruyor: `TP.MK.F.BILESIK` =
+*"(PRICE INDICES) BIST-100 (XU100), According to Closing Price"*, tam
+günlük geçmişiyle. İki kaynak `tlrefk()`'teki kalıbın aynısıyla
+birleşiyor — EVDS arşivi verir, günlük dosya en taze kapanışı — ve tarihe
+göre tekilleştirilip T-1 seçilir. İkisi aynı günde birebir aynı değeri
+veriyor (25.08.2026 → `14473.42`), yani aynı seri.
+
+**BIST Katılım 100** için hiçbir yerde tarihsel seri yayınlanmıyor (EVDS'te
+yok, FT'de yok). Seviyesi BIST'in günlük dosyasından geliyor; günlük
+değişim için gereken T-2 ise TradingView'ın tarayıcı ucundan
+(`scanner.tradingview.com`) tamamlanıyor: dönen kayıtta son barın
+kapanışı, günlük farkı ve bar zamanı var, `kapanış − fark` bir önceki
+kapanışı veriyor.
+
+Buradaki tek risk seans saatinde bu alanın **gün içi** fiyata dönmesi.
+`bist_endeksleri()` bunu üç koşulla kesiyor — TradingView'dan **hiçbir
+zaman seviye alınmıyor, yalnız önceki kapanış alınıyor**; o da ancak
+(1) barın günü bizim seçtiğimiz günle aynıysa ve (2) barın kapanışı bizim
+BIST dosyasından aldığımız değerle birebir tutuyorsa. Seans açıkken bar
+bugünündür, koşul tutmaz ve kutu `piyasa_gecmis.json`'daki kayda düşer.
+Çapraz doğrulandı: TradingView'ın XU100 önceki kapanışı EVDS'in T-2
+değeriyle aynı (`14501.49`), değişim de aynı (`-0,19%`).
+
+Not: TradingView'ın BIST verisi lisanslı ve 15 dk gecikmeli bir akış;
+TCMB/BIST dosyalarının aksine resmî bir açık veri kaynağı değil. Yalnız
+"önceki kapanış" için ve elenebilir bir yardımcı olarak kullanılıyor —
+kaldırılırsa Katılım 100'ün değişimi yerel geçmişten gelmeye devam eder,
+seviyesi hiç etkilenmez.
+
+Seçim sırası (`piyasa._sec_endeks` + `main.endeks_t1_kilitle`):
+
+1. Kaynağın **T-1'e kadarki en yeni** gözlemi — T-1'i geçen bir gün asla seçilmez.
+2. Yerel geçmişte daha taze ama yine T-1'i geçmeyen bir kayıt varsa o.
+3. Hiçbiri yoksa en yeni kapanış — kutuyu boş bırakmaktansa. Bu durum
+   pratikte yalnız geçmiş bir tarih için rapor üretilirse görülür; günlük
+   akışta 1. adım her zaman tutar.
+
+### Cron saatinde hangi gün gelir?
+
+`PayEndeksleri.zip` günde bir kez, **BIST kapanışından hemen sonra**
+(~18:20 TR) güncelleniyor — `Last-Modified` başlığı bunu doğruluyor. Cron
+09:45'te (fiilen ~10:15) çalıştığında dosyada hâlâ **bir önceki seansın**
+kapanışı var, yani gün içi bir değer hiçbir zaman rapora girmiyor. Rapor
+akşam kapanıştan sonra elle çalıştırılırsa dosyada T'nin kapanışı olur;
+yukarıdaki 1. adım onu eler, 2. adım kutuyu T-1'e çeker.
+
+Zip'in içinde fiyat ve getiri endeksi olmak üzere iki CSV var; kullanılan
+`FiyatEndeksleri_PriceIndices.csv`, dosya tek baytlık (cp1254).
+
+### Yurt dışı endekslerde neden FT?
+
+Üçünün de resmi kaynağı kapalı:
+
+- **S&P DJI** (`spglobal.com/spdji`) istekleri 403 ile kesiyor.
+- **Euronext** (`live.euronext.com`) AJAX yanıtlarını AES ile şifreliyor;
+  çözmek için sayfadan anahtar kazımak ve bir şifreleme bağımlılığı eklemek
+  gerekiyordu.
+- **FRED**'in `fredgraph.csv`'si bot korumasına takılıyor.
+
+FT'nin grafik ucu üçünü de anahtarsız, günlük kapanış olarak veriyor.
+Değerler doğrulandı: ELECP Euronext'in kendi serisiyle, S&P 500 de FRED'in
+`SP500` serisiyle **birebir** aynı çıkıyor. Uç sembol değil FT'nin iç
+kimliğini (`xid`) istiyor; yeni bir endeks eklemek için
+`markets.ft.com/data/searchapi/searchsecurities?query=...` ile kimliği bulup
+`piyasa.FT_XID`'e yaz, `piyasa.endeksler()` içindeki listeye ekle.
+Şeritte satır başına kaç kutu olacağı `main.ENDEKS_SUTUN` ile ayarlanır;
+son satır eksik kalırsa boş hücreyle tamamlanır, sütun genişlikleri
+kaymaz. Terminalde şerit 4'erli basılır (tablo 112 karakter, 7 kutu tek
+satıra sığmıyor).
 
 ## Veri kaynağı
 
