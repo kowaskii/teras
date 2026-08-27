@@ -95,8 +95,8 @@ mail yalnız To alıcılarına gider.
 
 ## Zamanlama
 
-Her gün **06:45 UTC (09:45 TR)**. GitHub'ın zamanlayıcısı bu repoda tutarlı
-olarak ~30 dakika geciktiği için rapor fiilen 10:15 civarında düşer. Değiştirmek için
+Her gün **06:35 UTC (09:35 TR)**. GitHub'ın zamanlayıcısı bu repoda ~30-50
+dakika geciktiği için rapor fiilen 10:05-10:25 arasında düşer. Değiştirmek için
 `.github/workflows/tefas-rapor.yml` içindeki `cron` satırını düzenle —
 cron **UTC** çalışır, TR saati için 3 saat çıkar.
 
@@ -273,7 +273,7 @@ Seçim sırası (`piyasa._sec_endeks` + `main.endeks_t1_kilitle`):
 
 `PayEndeksleri.zip` günde bir kez, **BIST kapanışından hemen sonra**
 (~18:20 TR) güncelleniyor — `Last-Modified` başlığı bunu doğruluyor. Cron
-09:45'te (fiilen ~10:15) çalıştığında dosyada hâlâ **bir önceki seansın**
+09:35'te (fiilen ~10:05-10:25) çalıştığında dosyada hâlâ **bir önceki seansın**
 kapanışı var, yani gün içi bir değer hiçbir zaman rapora girmiyor. Rapor
 akşam kapanıştan sonra elle çalıştırılırsa dosyada T'nin kapanışı olur;
 yukarıdaki 1. adım onu eler, 2. adım kutuyu T-1'e çeker.
