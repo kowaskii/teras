@@ -24,8 +24,10 @@ endeksleri T-2'yi kaynaktan alamadığı için hep bu yedeği kullanır).
 
 Mail için:  python3 main.py --mail
 Ortam değişkenleri: SMTP_KULLANICI, SMTP_SIFRE, MAIL_ALICI
+                    MAIL_CC (isteğe bağlı, bilgi alıcıları)
                     SMTP_SUNUCU (vars. smtp.gmail.com), SMTP_PORT (vars. 465)
                     MAIL_HER_ZAMAN=1 -> yeni veri olmasa da gönder
+Adres listeleri virgülle ayrılır: MAIL_ALICI="a@x.com, b@y.com"
 """
 
 import json
@@ -661,16 +663,25 @@ def duz_metin(tarih, satirlar, kiyas, kutular, endeksler):
     return "\n".join(sat)
 
 
+def _adresler(ortam_degiskeni):
+    """Virgülle ayrılmış adres listesi -> [adres]; boşlar elenir."""
+    ham = os.environ.get(ortam_degiskeni, "").strip()
+    return [a.strip() for a in ham.split(",") if a.strip()]
+
+
 def mail_gonder(konu, html, metin):
     kullanici = os.environ.get("SMTP_KULLANICI", "").strip()
     sifre = os.environ.get("SMTP_SIFRE", "").strip()
-    alici_ham = os.environ.get("MAIL_ALICI", "").strip()
-    if not (kullanici and sifre and alici_ham):
+    alicilar = _adresler("MAIL_ALICI")
+    if not (kullanici and sifre and alicilar):
         print(f"{KIRMIZI}[HATA] Mail için SMTP_KULLANICI, SMTP_SIFRE ve "
               f"MAIL_ALICI ortam değişkenleri gerekli.{RESET}")
         return False
 
-    alicilar = [a.strip() for a in alici_ham.split(",") if a.strip()]
+    # Aynı adres hem To hem Cc'deyse mail iki kez gider; Cc'den eliyoruz.
+    to_kume = {a.lower() for a in alicilar}
+    bilgi = [a for a in _adresler("MAIL_CC") if a.lower() not in to_kume]
+
     sunucu = os.environ.get("SMTP_SUNUCU", "smtp.gmail.com").strip()
     port = int(os.environ.get("SMTP_PORT", "465"))
 
@@ -678,6 +689,10 @@ def mail_gonder(konu, html, metin):
     msg["Subject"] = konu
     msg["From"] = kullanici
     msg["To"] = ", ".join(alicilar)
+    # send_message() gönderilecek adresleri To/Cc başlıklarından kendisi
+    # çıkarıyor; Cc'yi ayrıca smtp çağrısına vermek gerekmiyor.
+    if bilgi:
+        msg["Cc"] = ", ".join(bilgi)
     msg.set_content(metin)
     msg.add_alternative(html, subtype="html")
 
@@ -695,7 +710,9 @@ def mail_gonder(konu, html, metin):
         print(f"{KIRMIZI}[HATA] Mail gönderilemedi: {e}{RESET}")
         return False
 
-    print(f"{YESIL}Mail gönderildi -> {', '.join(alicilar)}{RESET}")
+    print(f"{YESIL}Mail gönderildi -> {', '.join(alicilar)}"
+          + (f"   (bilgi: {', '.join(bilgi)})" if bilgi else "")
+          + f"{RESET}")
     return True
 
 

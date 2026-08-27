@@ -63,7 +63,8 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 |---|---|
 | `SMTP_KULLANICI` | Gönderen Gmail adresin |
 | `SMTP_SIFRE` | 16 haneli uygulama şifresi (boşluksuz) |
-| `MAIL_ALICI` | Alıcı adres. Birden fazlaysa virgülle ayır |
+| `MAIL_ALICI` | **To** alıcıları. Birden fazlaysa virgülle ayır |
+| `MAIL_CC` | *(isteğe bağlı)* **Cc** alıcıları, yine virgülle ayrılır |
 
 ### 4. Test et
 
@@ -72,6 +73,25 @@ Repo → **Actions → TEFAS Günlük Fon Raporu → Run workflow**.
 İlk çalışmada mail gelmeyebilir: o veri tarihi `fon_gecmis.json`'da zaten
 kayıtlıysa script "zaten raporlanmış" deyip maili atlar. Zorlamak için
 workflow'daki mail adımına geçici olarak `MAIL_HER_ZAMAN: "1"` ekle.
+
+### To / Cc ayrımı
+
+Asıl alıcılar `MAIL_ALICI`'ya, bilgi alıcıları `MAIL_CC`'ye yazılır; ikisi
+de virgülle ayrılmış liste kabul eder:
+
+```bash
+export MAIL_ALICI="ali@sirket.com, veli@sirket.com"
+export MAIL_CC="mudur@sirket.com, ekip@sirket.com"
+```
+
+`MAIL_CC` boş bırakılırsa mailde Cc başlığı hiç oluşmaz. Aynı adres her
+iki listede de varsa Cc'den elenir — yoksa mail o kişiye iki kez giderdi.
+Gönderilecek adresleri `smtplib.send_message()` To/Cc başlıklarından
+kendisi çıkarır.
+
+GitHub Actions için `MAIL_CC`'yi de secret olarak tanımlaman gerekir
+(Settings → Secrets and variables → Actions); tanımlanmazsa boş gelir ve
+mail yalnız To alıcılarına gider.
 
 ## Zamanlama
 
@@ -89,7 +109,8 @@ ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
 |---|---|---|
 | `SMTP_KULLANICI` | — | Gönderen adres (zorunlu) |
 | `SMTP_SIFRE` | — | Uygulama şifresi (zorunlu) |
-| `MAIL_ALICI` | — | Alıcı(lar), virgülle ayrılır (zorunlu) |
+| `MAIL_ALICI` | — | **To** alıcı(ları), virgülle ayrılır (zorunlu) |
+| `MAIL_CC` | — | **Cc** alıcı(ları), virgülle ayrılır (isteğe bağlı) |
 | `SMTP_SUNUCU` | `smtp.gmail.com` | Başka sağlayıcı için değiştir |
 | `SMTP_PORT` | `465` | 465 = SSL, 587 = STARTTLS |
 | `MAIL_HER_ZAMAN` | — | `1` ise yeni veri olmasa da mail atar |

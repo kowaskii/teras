@@ -42,6 +42,7 @@ jobs:
           SMTP_KULLANICI: ${{ secrets.SMTP_KULLANICI }}
           SMTP_SIFRE: ${{ secrets.SMTP_SIFRE }}
           MAIL_ALICI: ${{ secrets.MAIL_ALICI }}
+          MAIL_CC: ${{ secrets.MAIL_CC }}
           MAIL_HER_ZAMAN: ${{ inputs.mail_zorla && '1' || '' }}
         run: python main.py --mail
 
