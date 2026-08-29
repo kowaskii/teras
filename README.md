@@ -2,8 +2,8 @@
 
 Belirtilen TEFAS fonlarının günlük getirisini, fon büyüklüğünü ve
 büyüklükteki günlük değişimi; üstünde piyasa göstergelerini ve pay
-endekslerini raporlar. GitHub Actions ile her gün otomatik çalışıp
-mail atar.
+endekslerini raporlar. Her gün cron-job.org'un tetiklediği GitHub Actions
+işiyle otomatik çalışıp mail atar.
 
 ## Yerel kullanım
 
@@ -93,15 +93,91 @@ GitHub Actions için `MAIL_CC`'yi de secret olarak tanımlaman gerekir
 (Settings → Secrets and variables → Actions); tanımlanmazsa boş gelir ve
 mail yalnız To alıcılarına gider.
 
-## Zamanlama
+## Zamanlama (cron-job.org)
 
-Her gün **06:35 UTC (09:35 TR)**. GitHub'ın zamanlayıcısı bu repoda ~30-50
-dakika geciktiği için rapor fiilen 10:05-10:25 arasında düşer. Değiştirmek için
-`.github/workflows/tefas-rapor.yml` içindeki `cron` satırını düzenle —
-cron **UTC** çalışır, TR saati için 3 saat çıkar.
+GitHub'ın kendi `schedule` cron'u kaldırıldı: bu repoda tetikleme 30-50 dakika
+gecikiyordu, yani 09:35'e kurulan iş 10:05-10:25 arasında düşüyordu. Gecikme
+GitHub tarafında kuyruk kaynaklı ve kullanıcı ayarıyla düzelmiyor.
 
-Hafta sonu ve tatillerde TEFAS yeni veri yayınlamaz. Script bunu fark eder
-ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
+Yerine **cron-job.org** kullanılıyor: saati geldiğinde GitHub'ın
+`workflow_dispatch` API'sine bir POST atıyor, workflow saniyeler içinde
+başlıyor. Workflow dosyasında artık yalnız `workflow_dispatch` var, o yüzden
+GitHub kendi başına hiç tetiklemiyor.
+
+### 1. GitHub token'ı üret
+
+[Settings → Developer settings → Personal access tokens → Fine-grained tokens](https://github.com/settings/personal-access-tokens/new)
+
+| Alan | Değer |
+|---|---|
+| Token name | `cron-job-teras` |
+| Expiration | En fazla 1 yıl (bitince yenilemen gerekir) |
+| Repository access | Only select repositories → `kowaskii/teras` |
+| Permissions → Actions | **Read and write** |
+
+Başka izin gerekmiyor. `Generate token` deyip çıkan `github_pat_...` değerini
+kopyala — bir daha gösterilmez.
+
+### 2. cron-job.org'da işi kur
+
+[cron-job.org](https://cron-job.org) üzerinde üye ol, **Create cronjob**:
+
+| Alan | Değer |
+|---|---|
+| Title | `TEFAS günlük rapor` |
+| URL | `https://api.github.com/repos/kowaskii/teras/actions/workflows/tefas-rapor.yml/dispatches` |
+| Execution schedule | *Every day* → saat `09`, dakika `35` |
+| Timezone | `Europe/Istanbul` (TR saatini doğrudan gir, UTC çevirisi yok) |
+
+Sonra **Advanced** sekmesi:
+
+| Alan | Değer |
+|---|---|
+| Request method | `POST` |
+| Request body | `{"ref":"main"}` |
+
+Ve **Headers** kısmına üç satır:
+
+```
+Accept: application/vnd.github+json
+Authorization: Bearer github_pat_BURAYA_TOKEN
+X-GitHub-Api-Version: 2022-11-28
+```
+
+`Save` de. GitHub bu isteğe **204 No Content** döner; cron-job.org bunu başarılı
+sayar. İş listesinde son çalıştırma durumu yeşil değilse `History` sekmesinden
+dönen gövdeye bak — hata mesajı orada yazar.
+
+### 3. Doğrula
+
+`Run now` (veya `TEST RUN`) düğmesine bas, GitHub'da **Actions** sekmesinde
+işin başladığını gör. Terminalden aynı isteği atmak istersen:
+
+```bash
+curl -i -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer github_pat_..." \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  https://api.github.com/repos/kowaskii/teras/actions/workflows/tefas-rapor.yml/dispatches \
+  -d '{"ref":"main"}'
+```
+
+`HTTP/2 204` beklenen cevap. `404` gelirse token'ın Actions izni yok ya da repo
+seçilmemiş; `422` gelirse `ref` yanlış ya da workflow dosyası henüz `main`'e
+push edilmemiş.
+
+### Notlar
+
+- `workflow_dispatch` API'si **yalnız varsayılan dalda** duran workflow dosyası
+  için çalışır. `.github/workflows/tefas-rapor.yml` `main`'de olmalı.
+- Mail'i zorlamak istersen gövdeye input ekle:
+  `{"ref":"main","inputs":{"mail_zorla":"true"}}` — API'de input değerleri
+  string gönderilir.
+- Token süresi dolduğunda istek `401` döner ve rapor sessizce gelmez;
+  cron-job.org'un başarısızlık maili bildirimini (`Notifications` → *on failure*)
+  açık tutmak iyi olur.
+- Hafta sonu ve tatillerde TEFAS yeni veri yayınlamaz. Script bunu fark eder
+  ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
 
 ## Ortam değişkenleri
 
@@ -269,11 +345,11 @@ Seçim sırası (`piyasa._sec_endeks` + `main.endeks_t1_kilitle`):
    pratikte yalnız geçmiş bir tarih için rapor üretilirse görülür; günlük
    akışta 1. adım her zaman tutar.
 
-### Cron saatinde hangi gün gelir?
+### Rapor saatinde hangi gün gelir?
 
 `PayEndeksleri.zip` günde bir kez, **BIST kapanışından hemen sonra**
-(~18:20 TR) güncelleniyor — `Last-Modified` başlığı bunu doğruluyor. Cron
-09:35'te (fiilen ~10:05-10:25) çalıştığında dosyada hâlâ **bir önceki seansın**
+(~18:20 TR) güncelleniyor — `Last-Modified` başlığı bunu doğruluyor. İş
+09:35'te çalıştığında dosyada hâlâ **bir önceki seansın**
 kapanışı var, yani gün içi bir değer hiçbir zaman rapora girmiyor. Rapor
 akşam kapanıştan sonra elle çalıştırılırsa dosyada T'nin kapanışı olur;
 yukarıdaki 1. adım onu eler, 2. adım kutuyu T-1'e çeker.

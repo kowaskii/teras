@@ -1,12 +1,10 @@
 name: TEFAS Günlük Fon Raporu
 
+# Zamanlama artık GitHub'da değil. GitHub'ın kendi cron'u bu repoda
+# 30-50 dk gecikiyordu; onun yerine cron-job.org saati geldiğinde
+# workflow_dispatch API'siyle bu iş akışını tetikliyor (bkz. README).
 on:
-  schedule:
-    # Her gün 06:35 UTC = 09:35 TR.
-    # GitHub zamanlayıcısı bu repoda ~30-50 dk gecikiyor, yani rapor
-    # fiilen 10:05-10:25 arasında düşer.
-    - cron: '35 6 * * *'
-  workflow_dispatch:      # Actions sekmesinden elle de çalıştırabilirsin
+  workflow_dispatch:      # cron-job.org + Actions sekmesinden elle
     inputs:
       mail_zorla:
         description: 'Yeni veri olmasa da mail at (test için)'

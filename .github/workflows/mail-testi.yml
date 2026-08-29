@@ -4,16 +4,9 @@ name: Mail teslim testi (geçici)
 # için kurulan geçici iş. Tarihler tek seferlik: 28-29 Ağustos 2026.
 # Ölçüm bitince bu dosya ve main2.py silinebilir.
 #
-# Cron UTC çalışır, TR saati için 3 saat eklenir.
+# Zamanlanmış tetikleme kaldırıldı; iş yalnız elle çalışır.
 on:
-  schedule:
-    - cron: '40 12 28 8 *'   # 28.08 Cum  15:40 TR
-    - cron: '0 15 28 8 *'    # 28.08 Cum  18:00 TR
-    - cron: '0 5 29 8 *'     # 29.08 Cmt  08:00 TR
-    - cron: '0 6 29 8 *'     # 29.08 Cmt  09:00 TR
-    - cron: '0 7 29 8 *'     # 29.08 Cmt  10:00 TR
-    - cron: '0 9 29 8 *'     # 29.08 Cmt  12:00 TR
-  workflow_dispatch:         # elle de tetikleyebilirsin
+  workflow_dispatch:
 
 # Tetiklemeler üst üste binerse sıraya girsin
 concurrency:
