@@ -26,7 +26,6 @@ Mail için:  python3 main.py --mail
 Ortam değişkenleri: SMTP_KULLANICI, SMTP_SIFRE, MAIL_ALICI
                     MAIL_CC (isteğe bağlı, bilgi alıcıları)
                     SMTP_SUNUCU (vars. smtp.gmail.com), SMTP_PORT (vars. 465)
-                    MAIL_HER_ZAMAN=1 -> yeni veri olmasa da gönder
 Adres listeleri virgülle ayrılır: MAIL_ALICI="a@x.com, b@y.com"
 """
 
@@ -304,7 +303,7 @@ def _hucre(ham, deger, genislik):
 # ----------------------------- toplama -----------------------------
 
 def rapor_hazirla():
-    """-> (tarih, satirlar, kiyas_tarihi, yeni_veri)"""
+    """-> (tarih, satirlar, kiyas_tarihi)"""
     gecmis = gecmis_yukle()
     tarih = ""
     satirlar = []
@@ -324,8 +323,6 @@ def rapor_hazirla():
         satirlar.append({"kod": kod, "grup": grup_no[kod], **g})
 
     dolu = [s for s in satirlar if s.get("buyukluk") is not None]
-    yeni_veri = bool(dolu) and bool(tarih) and any(
-        tarih not in gecmis.get(s["kod"].upper(), {}) for s in dolu)
 
     onceki_tarihler = set()
     for s in dolu:
@@ -351,7 +348,7 @@ def rapor_hazirla():
                 "yatirimci": s.get("yatirimci")}
         gecmis_kaydet(gecmis)
 
-    return tarih, satirlar, (min(onceki_tarihler) if onceki_tarihler else None), yeni_veri
+    return tarih, satirlar, (min(onceki_tarihler) if onceki_tarihler else None)
 
 
 # ---------------------------- terminal ----------------------------
@@ -722,7 +719,7 @@ def main():
     mail_iste = "--mail" in sys.argv
     print("Veriler çekiliyor (TEFAS + piyasa + endeksler)...\n")
 
-    tarih, satirlar, kiyas, yeni_veri = rapor_hazirla()
+    tarih, satirlar, kiyas = rapor_hazirla()
     kutular, endeksler = piyasa.topla(tarih), piyasa.endeksler(tarih)
     endeks_t1_kilitle(endeksler, piyasa.t1_gunu(tarih).isoformat())
     piyasa_delta(kutular + endeksler)      # ikisi de aynı yerel geçmişe yazar
@@ -732,10 +729,6 @@ def main():
         print(f"\n{KIRMIZI}Hiçbir fon için veri alınamadı.{RESET}")
         return 1
     if not mail_iste:
-        return 0
-    if not yeni_veri and os.environ.get("MAIL_HER_ZAMAN", "") != "1":
-        print(f"\n{SOLUK}{tarih} verisi zaten raporlanmış, mail atlanıyor. "
-              f"(MAIL_HER_ZAMAN=1 ile zorlayabilirsin){RESET}")
         return 0
 
     konu = f"Kuveyt Türk Portföy · Fon Raporu — {tarih}" if tarih else "Fon Raporu"

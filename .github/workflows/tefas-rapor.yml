@@ -5,11 +5,6 @@ name: TEFAS Günlük Fon Raporu
 # workflow_dispatch API'siyle bu iş akışını tetikliyor (bkz. README).
 on:
   workflow_dispatch:      # cron-job.org + Actions sekmesinden elle
-    inputs:
-      mail_zorla:
-        description: 'Yeni veri olmasa da mail at (test için)'
-        type: boolean
-        default: false
 
 # fon_gecmis.json / piyasa_gecmis.json'ı repoya geri yazabilmek için
 permissions:
@@ -41,7 +36,6 @@ jobs:
           SMTP_SIFRE: ${{ secrets.SMTP_SIFRE }}
           MAIL_ALICI: ${{ secrets.MAIL_ALICI }}
           MAIL_CC: ${{ secrets.MAIL_CC }}
-          MAIL_HER_ZAMAN: ${{ inputs.mail_zorla && '1' || '' }}
         run: python main.py --mail
 
       - name: Geçmişi kaydet

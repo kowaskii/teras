@@ -70,9 +70,9 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 
 Repo → **Actions → TEFAS Günlük Fon Raporu → Run workflow**.
 
-İlk çalışmada mail gelmeyebilir: o veri tarihi `fon_gecmis.json`'da zaten
-kayıtlıysa script "zaten raporlanmış" deyip maili atlar. Zorlamak için
-workflow'daki mail adımına geçici olarak `MAIL_HER_ZAMAN: "1"` ekle.
+Her çalıştırmada mail gider — veri tarihi `fon_gecmis.json`'da zaten kayıtlı
+olsa bile. Hafta sonu ve tatillerde de aynı rapor tekrar düşer, çünkü TEFAS o
+günlerde yeni veri yayınlamaz.
 
 ### To / Cc ayrımı
 
@@ -170,14 +170,11 @@ push edilmemiş.
 
 - `workflow_dispatch` API'si **yalnız varsayılan dalda** duran workflow dosyası
   için çalışır. `.github/workflows/tefas-rapor.yml` `main`'de olmalı.
-- Mail'i zorlamak istersen gövdeye input ekle:
-  `{"ref":"main","inputs":{"mail_zorla":"true"}}` — API'de input değerleri
-  string gönderilir.
 - Token süresi dolduğunda istek `401` döner ve rapor sessizce gelmez;
   cron-job.org'un başarısızlık maili bildirimini (`Notifications` → *on failure*)
   açık tutmak iyi olur.
-- Hafta sonu ve tatillerde TEFAS yeni veri yayınlamaz. Script bunu fark eder
-  ve aynı raporu tekrar maillemez; workflow çalışır ama mail gitmez.
+- Hafta sonu ve tatillerde TEFAS yeni veri yayınlamaz; iş yine çalışır ve mail
+  yine gider, ama içerik son iş gününün verisidir.
 
 ## Ortam değişkenleri
 
@@ -189,7 +186,6 @@ push edilmemiş.
 | `MAIL_CC` | — | **Cc** alıcı(ları), virgülle ayrılır (isteğe bağlı) |
 | `SMTP_SUNUCU` | `smtp.gmail.com` | Başka sağlayıcı için değiştir |
 | `SMTP_PORT` | `465` | 465 = SSL, 587 = STARTTLS |
-| `MAIL_HER_ZAMAN` | — | `1` ise yeni veri olmasa da mail atar |
 
 ## Üst bar (piyasa göstergeleri)
 
