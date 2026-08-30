@@ -2,11 +2,13 @@
 """
 TEFAS Günlük Fon Raporu
 -----------------------
-Kuveyt Türk Portföy fonlarının AUM, fiyat ve yatırımcı sayısını; bunların
-bir önceki kayda göre değişimini (Δ), üst barda piyasa göstergelerini ve
-altında pay endekslerini raporlar. Terminale basar, istenirse mail atar.
+Kuveyt Türk Portföy fonlarının AUM, tedavüldeki pay adedini, fiyat ve
+yatırımcı sayısını; bunların bir önceki kayda göre değişimini (Δ), üst barda
+piyasa göstergelerini ve altında pay endekslerini raporlar. Terminale basar,
+istenirse mail atar.
 
-Fon verisi -> /api/funds/fonBilgiGetir       (fiyat, AUM, yatırımcı sayısı)
+Fon verisi -> /api/funds/fonBilgiGetir       (fiyat, AUM, tedavüldeki pay
+                                              adedi, yatırımcı sayısı)
 Veri tarihi -> /api/funds/fonFiyatBilgiGetir
 Piyasa      -> piyasa.py (TCMB, NY FED, ECB, LBMA, EVDS 3)
 Endeksler   -> piyasa.py (Borsa İstanbul, FT)
@@ -101,7 +103,8 @@ def _sayi(x):
 
 
 def fon_bilgi(kod):
-    """Fiyat, AUM ve yatırımcı sayısını tek çağrıda çeker."""
+    """Fiyat, AUM, tedavüldeki pay adedi ve yatırımcı sayısını tek çağrıda
+    çeker."""
     rows = _post("/api/funds/fonBilgiGetir", {"fonKodu": kod.upper(), "dil": "TR"})
     if not rows:
         return None
@@ -110,6 +113,7 @@ def fon_bilgi(kod):
         "ad": r.get("fonUnvan") or kod,
         "fiyat": _sayi(r.get("sonFiyat")),
         "buyukluk": _sayi(r.get("portBuyukluk")),
+        "pay": _sayi(r.get("payAdet")),
         "yatirimci": _sayi(r.get("yatirimciSayi")),
     }
 
@@ -146,18 +150,24 @@ def gecmis_kaydet(gecmis):
 
 
 def _kayit_oku(v):
-    """Kayıt: {"aum","fiyat","yatirimci"}. Eski dosyalarda düz sayı (=aum)."""
+    """Kayıt: {"aum","fiyat","pay","yatirimci"}. Eski dosyalarda düz sayı (=aum).
+
+    "pay" sonradan eklendi; onu içermeyen eski kayıtlarda None döner, o gün
+    için pay Δ'sı boş kalır.
+    """
     if isinstance(v, dict):
-        return _sayi(v.get("aum")), _sayi(v.get("fiyat")), _sayi(v.get("yatirimci"))
-    return _sayi(v), None, None
+        return (_sayi(v.get("aum")), _sayi(v.get("fiyat")),
+                _sayi(v.get("pay")), _sayi(v.get("yatirimci")))
+    return _sayi(v), None, None, None
 
 
 def onceki_kayit(gecmis, kod, tarih):
-    """Verilen tarihten ÖNCEKİ en yakın kayıt -> (tarih, aum, fiyat, yatirimci)"""
+    """Verilen tarihten ÖNCEKİ en yakın kayıt
+    -> (tarih, aum, fiyat, pay, yatirimci)"""
     kayitlar = gecmis.get(kod.upper(), {})
     onceki = [t for t in kayitlar if t < tarih]
     if not onceki:
-        return None, None, None, None
+        return None, None, None, None, None
     t = max(onceki)
     return (t,) + _kayit_oku(kayitlar[t])
 
@@ -326,15 +336,18 @@ def rapor_hazirla():
 
     onceki_tarihler = set()
     for s in dolu:
-        ot, o_aum, o_fiyat, o_yat = onceki_kayit(gecmis, s["kod"],
-                                                 tarih or "9999-99-99")
+        ot, o_aum, o_fiyat, o_pay, o_yat = onceki_kayit(gecmis, s["kod"],
+                                                        tarih or "9999-99-99")
         s["onceki_tarih"] = ot
         if ot:
             onceki_tarihler.add(ot)
-        # üç Δ da AYNI kıyas tarihine göre; satır içi tutarlı olsun
+        # dört Δ da AYNI kıyas tarihine göre; satır içi tutarlı olsun
         if o_aum:
             s["aum_delta"] = s["buyukluk"] - o_aum
             s["aum_delta_pct"] = (s["buyukluk"] / o_aum - 1) * 100
+        if o_pay and s.get("pay") is not None:
+            s["pay_delta"] = s["pay"] - o_pay
+            s["pay_delta_pct"] = (s["pay"] / o_pay - 1) * 100
         if o_fiyat and s.get("fiyat"):
             s["fiyat_delta_pct"] = (s["fiyat"] / o_fiyat - 1) * 100
         if o_yat and s.get("yatirimci") is not None:
@@ -345,7 +358,7 @@ def rapor_hazirla():
         for s in dolu:
             gecmis.setdefault(s["kod"].upper(), {})[tarih] = {
                 "aum": s["buyukluk"], "fiyat": s.get("fiyat"),
-                "yatirimci": s.get("yatirimci")}
+                "pay": s.get("pay"), "yatirimci": s.get("yatirimci")}
         gecmis_kaydet(gecmis)
 
     return tarih, satirlar, (min(onceki_tarihler) if onceki_tarihler else None)
@@ -377,7 +390,7 @@ def _kutu_izgara(kutular, sutun, genislik):
 
 
 def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
-    W = (5, 28, 18, 16, 9, 9, 10, 10)
+    W = (5, 26, 18, 16, 13, 12, 9, 9, 10, 10)
     cizgi = "  " + "-" * (sum(W) + len(W) - 1)
     ince = "  " + "·" * (sum(W) + len(W) - 1)
 
@@ -396,8 +409,9 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
     print(cizgi)
 
     print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'AUM':>{W[2]}} {'AUM Δ':>{W[3]}} "
-          f"{'Fiyat':>{W[4]}} {'Fiyat Δ':>{W[5]}} {'Yatırımcı':>{W[6]}} "
-          f"{'Yatırımcı Δ':>{W[7]}}")
+          f"{'Pay Adedi':>{W[4]}} {'Pay Δ':>{W[5]}} "
+          f"{'Fiyat':>{W[6]}} {'Fiyat Δ':>{W[7]}} {'Yatırımcı':>{W[8]}} "
+          f"{'Yatırımcı Δ':>{W[9]}}")
     print(cizgi)
 
     kalin_cizgi = "  " + "=" * (sum(W) + len(W) - 1)
@@ -409,16 +423,18 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
         ad = s["ad"]
         ad_kisa = (ad[:W[1] - 2] + "..") if len(ad) > W[1] else ad
         fiyat = s.get("fiyat")
-        fiyat_s = _tr(fiyat, 4) if isinstance(fiyat, (int, float)) else "—"
-        ad_d, fi_d, ya_d = (s.get("aum_delta"), s.get("fiyat_delta_pct"),
-                            s.get("yat_delta"))
+        fiyat_s = _tr(fiyat, 2) if isinstance(fiyat, (int, float)) else "—"
+        ad_d, pa_d, fi_d, ya_d = (s.get("aum_delta"), s.get("pay_delta"),
+                                  s.get("fiyat_delta_pct"), s.get("yat_delta"))
         print(f"  {s['kod']:<{W[0]}} {ad_kisa:<{W[1]}} "
               f"{_fmt_tl(s.get('buyukluk')):>{W[2]}} "
               f"{_hucre(_fmt_tl(ad_d, True) if ad_d is not None else '—', ad_d, W[3])} "
-              f"{fiyat_s:>{W[4]}} "
-              f"{_hucre(_fmt_pct(fi_d), fi_d, W[5])} "
-              f"{_fmt_adet(s.get('yatirimci')):>{W[6]}} "
-              f"{_hucre(_fmt_adet(ya_d, True) if ya_d is not None else '—', ya_d, W[7])}")
+              f"{_fmt_adet(s.get('pay')):>{W[4]}} "
+              f"{_hucre(_fmt_adet(pa_d, True) if pa_d is not None else '—', pa_d, W[5])} "
+              f"{fiyat_s:>{W[6]}} "
+              f"{_hucre(_fmt_pct(fi_d), fi_d, W[7])} "
+              f"{_fmt_adet(s.get('yatirimci')):>{W[8]}} "
+              f"{_hucre(_fmt_adet(ya_d, True) if ya_d is not None else '—', ya_d, W[9])}")
 
     print(cizgi)
     print(f"  {SOLUK}" + (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır."
@@ -522,8 +538,8 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
           f"font-family:{FONT};font-size:12px;color:{KT_METIN};")
     num = td + "text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"
 
-    sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Fiyat", "Fiyat Δ",
-           "Yatırımcı", "Yatırımcı Δ"]
+    sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Pay Adedi", "Pay Δ",
+           "Fiyat", "Fiyat Δ", "Yatırımcı", "Yatırımcı Δ"]
     bas = "".join(f'<th style="{th}{"text-align:left;" if i < 2 else ""}">{s}</th>'
                   for i, s in enumerate(sut))
 
@@ -541,8 +557,9 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
         onceki_grup = s.get("grup")
         zemin = "#FFFFFF" if i % 2 == 0 else "#F7FBFA"
         fiyat = s.get("fiyat")
-        fiyat_s = _tr(fiyat, 4) if isinstance(fiyat, (int, float)) else "—"
+        fiyat_s = _tr(fiyat, 2) if isinstance(fiyat, (int, float)) else "—"
         aum_d, aum_p = s.get("aum_delta"), s.get("aum_delta_pct")
+        pay_d, pay_p = s.get("pay_delta"), s.get("pay_delta_pct")
         fi_p = s.get("fiyat_delta_pct")
         yat_d, yat_p = s.get("yat_delta"), s.get("yat_delta_pct")
 
@@ -559,6 +576,9 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
             f'<td style="{num}font-weight:600;">{_fmt_tl(s.get("buyukluk"))}</td>'
             f'<td style="{num}color:{_html_renk(aum_d)};font-weight:700;">'
             f'{alt(_fmt_tl(aum_d, True), _fmt_pct(aum_p), aum_d)}</td>'
+            f'<td style="{num}font-weight:600;">{_fmt_adet(s.get("pay"))}</td>'
+            f'<td style="{num}color:{_html_renk(pay_d)};font-weight:700;">'
+            f'{alt(_fmt_adet(pay_d, True), _fmt_pct(pay_p), pay_d)}</td>'
             f'<td style="{num}">{fiyat_s}</td>'
             f'<td style="{num}color:{_html_renk(fi_p)};font-weight:700;">'
             f'{_fmt_pct(fi_p)}</td>'
@@ -568,8 +588,8 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
             f'</tr>')
 
     t1 = piyasa.t1_gunu(tarih)
-    not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır; AUM, fiyat ve "
-            f"yatırımcı sayısı aynı tarihle kıyaslanır."
+    not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır; AUM, pay "
+            f"adedi, fiyat ve yatırımcı sayısı aynı tarihle kıyaslanır."
             if kiyas else
             "Δ için geçmiş kayıt yok. Değerler kaydedildi; sonraki raporda dolacak.")
 
@@ -639,13 +659,17 @@ def duz_metin(tarih, satirlar, kiyas, kutular, endeksler):
             sat.append("=" * 60)
         onceki_grup = s.get("grup")
         fiyat = s.get("fiyat")
-        fiyat_s = _tr(fiyat, 4) if isinstance(fiyat, (int, float)) else "—"
-        aum_d, yat_d = s.get("aum_delta"), s.get("yat_delta")
+        fiyat_s = _tr(fiyat, 2) if isinstance(fiyat, (int, float)) else "—"
+        aum_d, pay_d, yat_d = (s.get("aum_delta"), s.get("pay_delta"),
+                               s.get("yat_delta"))
         sat.append(
             f"{s['kod']}  {s['ad']}\n"
             f"   AUM: {_fmt_tl(s.get('buyukluk'))}   "
             f"Δ: {_fmt_tl(aum_d, True) if aum_d is not None else '—'}"
             f" ({_fmt_pct(s.get('aum_delta_pct'))})\n"
+            f"   Pay adedi: {_fmt_adet(s.get('pay'))}   "
+            f"Δ: {_fmt_adet(pay_d, True) if pay_d is not None else '—'}"
+            f" ({_fmt_pct(s.get('pay_delta_pct'))})\n"
             f"   Fiyat: {fiyat_s}   Δ: {_fmt_pct(s.get('fiyat_delta_pct'))}\n"
             f"   Yatırımcı: {_fmt_adet(s.get('yatirimci'))}   "
             f"Δ: {_fmt_adet(yat_d, True) if yat_d is not None else '—'}"
