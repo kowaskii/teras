@@ -33,6 +33,7 @@ Adres listeleri virgülle ayrılır: MAIL_ALICI="a@x.com, b@y.com"
 
 import json
 import os
+import re
 import smtplib
 import sys
 from email.message import EmailMessage
@@ -102,6 +103,18 @@ def _sayi(x):
         return None
 
 
+_AD_SIL = re.compile(r"\s*\((?:TL|HİSSE SENEDİ YOĞUN FON)\)", re.IGNORECASE)
+
+
+def _ad_temizle(ad):
+    """Fon adındaki bilgi taşımayan parantezleri atar.
+
+    TEFAS unvanları "(TL)" ve "(HİSSE SENEDİ YOĞUN FON)" eklerini içeriyor;
+    tabloda yer kaplıyorlar, ayırt edici bir bilgi vermiyorlar.
+    """
+    return re.sub(r"\s{2,}", " ", _AD_SIL.sub("", ad)).strip()
+
+
 def fon_bilgi(kod):
     """Fiyat, AUM, tedavüldeki pay adedi ve yatırımcı sayısını tek çağrıda
     çeker."""
@@ -110,7 +123,7 @@ def fon_bilgi(kod):
         return None
     r = rows[0]
     return {
-        "ad": r.get("fonUnvan") or kod,
+        "ad": _ad_temizle(r.get("fonUnvan") or kod),
         "fiyat": _sayi(r.get("sonFiyat")),
         "buyukluk": _sayi(r.get("portBuyukluk")),
         "pay": _sayi(r.get("payAdet")),
@@ -390,7 +403,7 @@ def _kutu_izgara(kutular, sutun, genislik):
 
 
 def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
-    W = (5, 26, 18, 16, 13, 12, 9, 9, 10, 10)
+    W = (5, 26, 18, 16, 9, 9, 10, 10, 13, 12)
     cizgi = "  " + "-" * (sum(W) + len(W) - 1)
     ince = "  " + "·" * (sum(W) + len(W) - 1)
 
@@ -409,9 +422,9 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
     print(cizgi)
 
     print(f"  {'Kod':<{W[0]}} {'Fon Adı':<{W[1]}} {'AUM':>{W[2]}} {'AUM Δ':>{W[3]}} "
-          f"{'Pay Adedi':>{W[4]}} {'Pay Δ':>{W[5]}} "
-          f"{'Fiyat':>{W[6]}} {'Fiyat Δ':>{W[7]}} {'Yatırımcı':>{W[8]}} "
-          f"{'Yatırımcı Δ':>{W[9]}}")
+          f"{'Fiyat':>{W[4]}} {'Fiyat Δ':>{W[5]}} "
+          f"{'Yatırımcı':>{W[6]}} {'Yatırımcı Δ':>{W[7]}} "
+          f"{'Pay Adedi':>{W[8]}} {'Pay Δ':>{W[9]}}")
     print(cizgi)
 
     kalin_cizgi = "  " + "=" * (sum(W) + len(W) - 1)
@@ -429,12 +442,12 @@ def terminal_yaz(tarih, satirlar, kiyas, kutular, endeksler):
         print(f"  {s['kod']:<{W[0]}} {ad_kisa:<{W[1]}} "
               f"{_fmt_tl(s.get('buyukluk')):>{W[2]}} "
               f"{_hucre(_fmt_tl(ad_d, True) if ad_d is not None else '—', ad_d, W[3])} "
-              f"{_fmt_adet(s.get('pay')):>{W[4]}} "
-              f"{_hucre(_fmt_adet(pa_d, True) if pa_d is not None else '—', pa_d, W[5])} "
-              f"{fiyat_s:>{W[6]}} "
-              f"{_hucre(_fmt_pct(fi_d), fi_d, W[7])} "
-              f"{_fmt_adet(s.get('yatirimci')):>{W[8]}} "
-              f"{_hucre(_fmt_adet(ya_d, True) if ya_d is not None else '—', ya_d, W[9])}")
+              f"{fiyat_s:>{W[4]}} "
+              f"{_hucre(_fmt_pct(fi_d), fi_d, W[5])} "
+              f"{_fmt_adet(s.get('yatirimci')):>{W[6]}} "
+              f"{_hucre(_fmt_adet(ya_d, True) if ya_d is not None else '—', ya_d, W[7])} "
+              f"{_fmt_adet(s.get('pay')):>{W[8]}} "
+              f"{_hucre(_fmt_adet(pa_d, True) if pa_d is not None else '—', pa_d, W[9])}")
 
     print(cizgi)
     print(f"  {SOLUK}" + (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır."
@@ -538,8 +551,12 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
           f"font-family:{FONT};font-size:12px;color:{KT_METIN};")
     num = td + "text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;"
 
-    sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Pay Adedi", "Pay Δ",
-           "Fiyat", "Fiyat Δ", "Yatırımcı", "Yatırımcı Δ"]
+    # Fon adı sütunu bilinçli olarak daha küçük puntoda; uzun TEFAS
+    # unvanları satırı şişirmesin.
+    td_ad = td.replace("font-size:12px", "font-size:10px") + "line-height:1.35;"
+
+    sut = ["Kod", "Fon Adı", "AUM", "AUM Δ", "Fiyat", "Fiyat Δ",
+           "Yatırımcı", "Yatırımcı Δ", "Pay Adedi", "Pay Δ"]
     bas = "".join(f'<th style="{th}{"text-align:left;" if i < 2 else ""}">{s}</th>'
                   for i, s in enumerate(sut))
 
@@ -572,24 +589,24 @@ def html_olustur(tarih, satirlar, kiyas, kutular, endeksler):
         govde.append(
             f'<tr style="background:{zemin};">'
             f'<td style="{td}font-weight:700;color:{KT_KOYU};">{s["kod"]}</td>'
-            f'<td style="{td}color:#41535A;">{s["ad"]}</td>'
+            f'<td style="{td_ad}color:#41535A;">{s["ad"]}</td>'
             f'<td style="{num}font-weight:600;">{_fmt_tl(s.get("buyukluk"))}</td>'
             f'<td style="{num}color:{_html_renk(aum_d)};font-weight:700;">'
             f'{alt(_fmt_tl(aum_d, True), _fmt_pct(aum_p), aum_d)}</td>'
-            f'<td style="{num}font-weight:600;">{_fmt_adet(s.get("pay"))}</td>'
-            f'<td style="{num}color:{_html_renk(pay_d)};font-weight:700;">'
-            f'{alt(_fmt_adet(pay_d, True), _fmt_pct(pay_p), pay_d)}</td>'
             f'<td style="{num}">{fiyat_s}</td>'
             f'<td style="{num}color:{_html_renk(fi_p)};font-weight:700;">'
             f'{_fmt_pct(fi_p)}</td>'
             f'<td style="{num}font-weight:600;">{_fmt_adet(s.get("yatirimci"))}</td>'
             f'<td style="{num}color:{_html_renk(yat_d)};font-weight:700;">'
             f'{alt(_fmt_adet(yat_d, True), _fmt_pct(yat_p), yat_d)}</td>'
+            f'<td style="{num}font-weight:600;">{_fmt_adet(s.get("pay"))}</td>'
+            f'<td style="{num}color:{_html_renk(pay_d)};font-weight:700;">'
+            f'{alt(_fmt_adet(pay_d, True), _fmt_pct(pay_p), pay_d)}</td>'
             f'</tr>')
 
     t1 = piyasa.t1_gunu(tarih)
-    not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır; AUM, pay "
-            f"adedi, fiyat ve yatırımcı sayısı aynı tarihle kıyaslanır."
+    not_ = (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır; AUM, "
+            f"fiyat, yatırımcı sayısı ve pay adedi aynı tarihle kıyaslanır."
             if kiyas else
             "Δ için geçmiş kayıt yok. Değerler kaydedildi; sonraki raporda dolacak.")
 
@@ -667,13 +684,13 @@ def duz_metin(tarih, satirlar, kiyas, kutular, endeksler):
             f"   AUM: {_fmt_tl(s.get('buyukluk'))}   "
             f"Δ: {_fmt_tl(aum_d, True) if aum_d is not None else '—'}"
             f" ({_fmt_pct(s.get('aum_delta_pct'))})\n"
-            f"   Pay adedi: {_fmt_adet(s.get('pay'))}   "
-            f"Δ: {_fmt_adet(pay_d, True) if pay_d is not None else '—'}"
-            f" ({_fmt_pct(s.get('pay_delta_pct'))})\n"
             f"   Fiyat: {fiyat_s}   Δ: {_fmt_pct(s.get('fiyat_delta_pct'))}\n"
             f"   Yatırımcı: {_fmt_adet(s.get('yatirimci'))}   "
             f"Δ: {_fmt_adet(yat_d, True) if yat_d is not None else '—'}"
-            f" ({_fmt_pct(s.get('yat_delta_pct'))})")
+            f" ({_fmt_pct(s.get('yat_delta_pct'))})\n"
+            f"   Pay adedi: {_fmt_adet(s.get('pay'))}   "
+            f"Δ: {_fmt_adet(pay_d, True) if pay_d is not None else '—'}"
+            f" ({_fmt_pct(s.get('pay_delta_pct'))})")
     sat += ["", (f"Δ sütunları {kiyas} tarihli kayda göre hesaplanmıştır." if kiyas
                  else "Δ için geçmiş kayıt yok; sonraki raporda dolacak."),
             f"Üst bardaki göstergeler ve endeksler T-1 "
