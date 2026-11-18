@@ -45,7 +45,7 @@ import piyasa
 # ============================ AYARLAR ============================
 # Raporda gruplar arasına belirgin bir ayırıcı çizgi girer.
 FON_GRUPLARI = [
-    ["KPC", "KU3", "KTJ", "KNJ", "KIK", "KSR"],
+    ["KPC", "KU3", "KTJ", "KNJ", "KIK", "KLK", "KSR"],
     ["KLU", "KCV", "KZL", "KGM"],
 ]
 FONLAR = [kod for grup in FON_GRUPLARI for kod in grup]

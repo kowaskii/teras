@@ -10,7 +10,8 @@ Her fonksiyon başarısız olursa None döner; rapor yine de basılır.
 Kaynaklar (hepsinin erişimi anahtarsız):
     TLREFK           -> Borsa İstanbul /datum/ veri dosyaları
     USDTRY / EURTRY  -> TCMB kur bülteni arşivi (kurlar/YYYYAA/GGAAYYYY.xml)
-    ALTIN ons        -> LBMA altın öğleden sonra fixing'i (gold_pm.json)
+    ALTIN ons        -> LBMA altın öğleden sonra fixing'i (gold_pm.json);
+                        LBMA erişilemezse FT'deki COMEX ön ay vadeli kapanışı
     ALTIN gram TL    -> ons * USDTRY / 31.1034768  (aynı günün ikisinden)
     SOFR             -> New York FED resmi API
     EURIBOR 1A       -> euribor-rates.eu (günlük); yedek: ECB (aylık ort.)
@@ -482,7 +483,8 @@ FT_XID = {"SPX": 575769,             # S&P 500
           "SPXSHRH": 6638201,        # S&P 500 Shariah
           "SPXENRJ": 588248,         # S&P 500 Energy Sector (SP500-10)
           "NDXT": 4239077,           # NASDAQ-100 Technology Sector
-          "ELECP": 1011373938}       # EN Electrification (Euronext Amsterdam)
+          "ELECP": 1011373938,       # EN Electrification (Euronext Amsterdam)
+          "GOLD": 1045492}           # COMEX Gold, ön ay vadeli (GC.1:CMX)
 
 
 def bist_endeksleri(son_tarih, kodlar=("XU100", "XK100")):
@@ -639,6 +641,12 @@ def topla(veri_tarihi=None):
     usd = kur.get("USDTRY")
     eur = kur.get("EURTRY")
     ons = altin_ons(son)
+    ons_etiket = "USD · LBMA fixing"
+    if not ons:
+        # LBMA bazen (Cloudflare) 403 veriyor; o durumda FT'deki COMEX ön ay
+        # vadeli altın kapanışı kullanılır (spota göre küçük vade farkı olur).
+        ons = ft_endeks(FT_XID["GOLD"], son)
+        ons_etiket = "USD · COMEX vadeli"
     s = sofr(son)
     e = euribor_1a(son)
     evds = evds_seriler([EVDS_TLREF, EVDS_AOFM], son)
@@ -671,9 +679,10 @@ def topla(veri_tarihi=None):
         _kutu("AOFM", "TCMB AOFM", aofm, "" if aofm else yok, 2, sonek="%", puan=True),
         _kutu("USDTRY", "USD/TRY", usd, "", 4),
         _kutu("EURTRY", "EUR/TRY", eur, "", 4),
-        _kutu("XAUUSD", "ALTIN ons", ons, "USD · LBMA fixing" if ons else "",
+        _kutu("XAUUSD", "ALTIN ons", ons, ons_etiket if ons else "",
               2, onek="$"),
-        _kutu("XAUTRY", "ALTIN gram", gram, "TRY · ons×USD/TRY", 2, sonek=" ₺"),
+        _kutu("XAUTRY", "ALTIN gram", gram, "TRY · ons×USD/TRY" if gram else "",
+              2, sonek=" ₺"),
         _kutu("SOFR", "SOFR", s, "", 2, sonek="%", puan=True),
         # Vade (1 ay) ve "günlük/aylık ort." etiketi kutuda yazmıyor;
         # kaynak ve vade README'de. Oranlar iki haneli.
