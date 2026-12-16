@@ -36,6 +36,7 @@ import os
 import re
 import smtplib
 import sys
+import time
 from email.message import EmailMessage
 
 import requests
@@ -89,11 +90,25 @@ H_ARTI, H_EKSI = "#12805C", "#C0392B"
 
 # ------------------------------ veri ------------------------------
 
+DENEME = 4          # TEFAS anlık hata / boş yanıt verebiliyor; yeniden dene
+BEKLE = 3           # saniye; her denemede katlanır (3, 6, 12)
+
+
 def _post(endpoint, payload):
-    r = session.post(f"{ROOT}{endpoint}", json=payload, timeout=30)
-    r.raise_for_status()
-    body = r.json()
-    return body.get("resultList") or body.get("data") or []
+    """POST + yeniden deneme. Ağ/HTTP/JSON hatasında üstel beklemeyle tekrar
+    dener; tüm denemeler biterse son hatayı fırlatır."""
+    son_hata = None
+    for i in range(DENEME):
+        try:
+            r = session.post(f"{ROOT}{endpoint}", json=payload, timeout=30)
+            r.raise_for_status()
+            body = r.json()
+            return body.get("resultList") or body.get("data") or []
+        except (requests.RequestException, ValueError) as e:
+            son_hata = e
+            if i < DENEME - 1:
+                time.sleep(BEKLE * 2 ** i)
+    raise son_hata
 
 
 def _sayi(x):
@@ -118,10 +133,19 @@ def _ad_temizle(ad):
 def fon_bilgi(kod):
     """Fiyat, AUM, tedavüldeki pay adedi ve yatırımcı sayısını tek çağrıda
     çeker."""
-    rows = _post("/api/funds/fonBilgiGetir", {"fonKodu": kod.upper(), "dil": "TR"})
-    if not rows:
+    # TEFAS bazen HTTP 200 ile boş liste ya da alanları null bir satır
+    # döndürüyor (aynı fon bir sonraki denemede geliyor); bunu da yeniden dene.
+    r = None
+    for i in range(DENEME):
+        rows = _post("/api/funds/fonBilgiGetir",
+                     {"fonKodu": kod.upper(), "dil": "TR"})
+        if rows and _sayi(rows[0].get("portBuyukluk")) is not None:
+            r = rows[0]
+            break
+        if i < DENEME - 1:
+            time.sleep(BEKLE * 2 ** i)
+    if r is None:
         return None
-    r = rows[0]
     return {
         "ad": _ad_temizle(r.get("fonUnvan") or kod),
         "fiyat": _sayi(r.get("sonFiyat")),
@@ -345,6 +369,22 @@ def rapor_hazirla():
             tarih = veri_tarihi(kod)
         satirlar.append({"kod": kod, "grup": grup_no[kod], **g})
 
+    # İkinci tur: ilk turda alınamayanları kısa bir beklemeden sonra bir kez daha dene
+    eksik = [s for s in satirlar if s.get("buyukluk") is None]
+    if eksik:
+        print(f"{SOLUK}Eksik fonlar yeniden deneniyor: "
+              f"{', '.join(s['kod'] for s in eksik)}{RESET}")
+        time.sleep(20)
+        for s in eksik:
+            try:
+                g = fon_bilgi(s["kod"])
+            except requests.RequestException as e:
+                print(f"{KIRMIZI}[HATA] {s['kod']}: {e}{RESET}")
+                g = None
+            if g:
+                if not tarih:
+                    tarih = veri_tarihi(s["kod"])
+                s.update(g)
     dolu = [s for s in satirlar if s.get("buyukluk") is not None]
 
     onceki_tarihler = set()
@@ -769,6 +809,10 @@ def main():
     if not any(s.get("buyukluk") is not None for s in satirlar):
         print(f"\n{KIRMIZI}Hiçbir fon için veri alınamadı.{RESET}")
         return 1
+    eksik = [s["kod"] for s in satirlar if s.get("buyukluk") is None]
+    if eksik:
+        # Actions'ta ::warning:: olarak görünür; mail yine de gider.
+        print(f"::warning::TEFAS verisi alınamayan fonlar: {', '.join(eksik)}")
     if not mail_iste:
         return 0
 
